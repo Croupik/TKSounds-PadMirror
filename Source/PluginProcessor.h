@@ -1,0 +1,116 @@
+#pragma once
+
+#include <juce_audio_processors/juce_audio_processors.h>
+#include <array>
+#include "Parameters.h"
+#include "Core/PadMap.h"
+#include "Core/OutputRouting.h"
+#include "Core/TransportSnapshot.h"
+#include "Midi/MidiBridge.h"
+#include "Midi/ClockSender.h"
+#include "Sampler/SampleLibrary.h"
+#include "Sampler/MirrorSampler.h"
+#include "Device/IDeviceSampleUploader.h"
+
+class PadMirrorProcessor : public juce::AudioProcessor,
+                           private juce::Timer
+{
+public:
+    PadMirrorProcessor();
+    ~PadMirrorProcessor() override;
+
+    void prepareToPlay (double sampleRate, int samplesPerBlock) override;
+    void releaseResources() override;
+    bool isBusesLayoutSupported (const BusesLayout& layouts) const override;
+    void processBlock (juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
+    using AudioProcessor::processBlock;
+
+    juce::AudioProcessorEditor* createEditor() override;
+    bool hasEditor() const override { return true; }
+
+    const juce::String getName() const override { return JucePlugin_Name; }
+    bool acceptsMidi() const override { return true; }
+    bool producesMidi() const override { return true; }
+    bool isMidiEffect() const override { return false; }
+    double getTailLengthSeconds() const override { return 0.0; }
+
+    int getNumPrograms() override { return 1; }
+    int getCurrentProgram() override { return 0; }
+    void setCurrentProgram (int) override {}
+    const juce::String getProgramName (int) override { return {}; }
+    void changeProgramName (int, const juce::String&) override {}
+
+    void getStateInformation (juce::MemoryBlock& destData) override;
+    void setStateInformation (const void* data, int sizeInBytes) override;
+
+    juce::AudioProcessorValueTreeState apvts;
+
+    pm::MidiBridge& getBridge() noexcept               { return bridge; }
+    const pm::ClockSender& getClock() const noexcept   { return clock; }
+    pm::SampleLibrary& getLibrary() noexcept           { return library; }
+    pm::IDeviceSampleUploader& getUploader() noexcept  { return *uploader; }
+
+    /** Które busy wyjściowe host faktycznie włączył (dla UI). */
+    pm::BusMask getEnabledBuses() const;
+
+    /** Dla wyświetlacza (wątek wiadomości). */
+    double getHostBpm() const noexcept      { return hostBpm.load (std::memory_order_relaxed); }
+    bool isHostPlaying() const noexcept     { return hostPlaying.load (std::memory_order_relaxed); }
+
+    /** Pad kliknięty w oknie: nuta idzie i do urządzenia, i do lustra (wątek wiadomości). */
+    void sendUiNote (int note, bool on);
+
+    /** Licznik nut odebranych na każdym padzie - UI porównuje go, żeby błysnąć padem. */
+    uint32_t getPadHitCount (int pad) const noexcept { return padHits[(size_t) pad].load (std::memory_order_relaxed); }
+
+private:
+    static BusesProperties createBuses();
+    void timerCallback() override;
+
+    // --- MIDI do urządzenia (wątek audio) ----------------------------------------------------------
+    void emitToDevice (const uint8_t* bytes, int size, int samplePos, int mode, double blockWallMs, double sampleRate);
+    void flushHeldNotes (int mode, int channel, double blockWallMs, double sampleRate);
+    void processDeviceMidi (const juce::MidiBuffer& in, int numSamples, const pm::TransportState& ts, bool realtime);
+
+    pm::MidiBridge bridge;
+    pm::TransportSnapshot transport;
+    pm::ClockSender clock { bridge, transport };
+
+    pm::SampleLibrary library;
+    pm::MirrorSampler sampler { library };
+    std::unique_ptr<pm::IDeviceSampleUploader> uploader;
+
+    juce::MidiBuffer outMidi, injectedMidi;
+    pm::ShortMidiQueue<256> uiNotes;
+    std::array<bool, 128> heldNotes {};
+    int lastMode = -1, lastChannel = -1, lastFxX = -1, lastFxY = -1;
+    uint32_t lastConnectionGeneration = 0;
+    bool hostClockPlaying = false;
+
+    std::atomic<float>* pMode = nullptr;
+    std::atomic<float>* pChannel = nullptr;
+    std::atomic<float>* pClockOn = nullptr;
+    std::atomic<float>* pFxX = nullptr;
+    std::atomic<float>* pFxY = nullptr;
+    std::atomic<float>* pProgramChange = nullptr;
+    std::atomic<float>* pDelay = nullptr;
+    std::atomic<float>* pMonitor = nullptr;
+    std::atomic<float>* pLevel = nullptr;
+    std::atomic<float>* pKeysMode = nullptr;
+    std::atomic<float>* pKeysPad = nullptr;
+    std::atomic<float>* pMultiOut = nullptr;
+    std::array<std::atomic<float>*, pm::numGroups> pMute {}, pSolo {};
+
+    std::atomic<double> hostBpm { 120.0 };
+    std::atomic<bool> hostPlaying { false };
+    std::array<std::atomic<uint32_t>, pm::numPads> padHits {};
+
+    struct PendingDevice { bool valid = false; juce::String identifier, name; bool autoDetect = true; };
+    juce::SpinLock pendingDeviceLock;
+    PendingDevice pendingDevice;
+
+    int lastModeSeenByTimer = -1;
+    int timerTicks = 0;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (PadMirrorProcessor)
+};

@@ -1,0 +1,93 @@
+#pragma once
+
+#include "PluginProcessor.h"
+#include "UI/MirrorLookAndFeel.h"
+#include "UI/PixelDisplay.h"
+#include "UI/PadGrid.h"
+#include "UI/PadInspector.h"
+#include "UI/DevicePanel.h"
+
+/** Cały panel w rozmiarze bazowym; edytor skaluje go transformacją (100 / 125 / 150 / 200 % albo dowolnie,
+    przeciągając róg) - wszystko jest wektorowe, więc ostre w każdej skali. */
+class MirrorPanel : public juce::Component,
+                    private juce::Timer,
+                    private juce::ChangeListener
+{
+public:
+    static constexpr int baseWidth = 1000;
+    static constexpr int baseHeight = 640;
+
+    explicit MirrorPanel (PadMirrorProcessor&);
+    ~MirrorPanel() override;
+
+    std::function<void()> onScaleButton;
+    void setScaleText (const juce::String& text) { scaleButton.setButtonText (text); }
+
+    void paint (juce::Graphics&) override;
+    void resized() override;
+
+private:
+    using SliderAttachment = juce::AudioProcessorValueTreeState::SliderAttachment;
+    using ButtonAttachment = juce::AudioProcessorValueTreeState::ButtonAttachment;
+
+    void timerCallback() override;
+    void changeListenerCallback (juce::ChangeBroadcaster*) override;
+
+    void selectPad (int pad);
+    void selectGroup (int group);
+    void updatePads();
+    void updateDisplay();
+    void chooseFile (int pad);
+    void showPadMenu (int pad);
+
+    PadMirrorProcessor& processor;
+    pm::SampleLibrary& library;
+
+    pm::ui::PixelDisplay display;
+    pm::ui::PadGrid grid;
+    pm::ui::PadInspector inspector;
+    pm::ui::DevicePanel devicePanel;
+
+    juce::Slider fxX, fxY;
+    juce::Label fxXLabel, fxYLabel;
+    std::unique_ptr<SliderAttachment> fxXAttachment, fxYAttachment;
+
+    std::array<juce::TextButton, pm::numGroups> groupButtons;
+    std::array<juce::TextButton, pm::numGroups> muteButtons, soloButtons;
+    std::vector<std::unique_ptr<ButtonAttachment>> buttonAttachments;
+
+    juce::ToggleButton clockToggle { "clock" }, monitorToggle { "monitor device" }, multiOutToggle { "multi-out" },
+                       keysToggle { "keys mode" }, programToggle { "prog. change (exp.)" };
+    juce::Slider delay, level;
+    juce::Label delayLabel, levelLabel;
+    std::unique_ptr<SliderAttachment> delayAttachment, levelAttachment;
+
+    juce::TextButton scaleButton { "100%" };
+
+    std::unique_ptr<juce::FileChooser> chooser;
+    std::array<uint32_t, pm::numPads> lastHits {};
+    int selectedPad = 0;
+    int lastHitPad = -1;
+    int tick = 0;
+
+    JUCE_DECLARE_NON_COPYABLE (MirrorPanel)
+};
+
+class PadMirrorEditor : public juce::AudioProcessorEditor
+{
+public:
+    explicit PadMirrorEditor (PadMirrorProcessor&);
+    ~PadMirrorEditor() override;
+
+    void resized() override;
+
+private:
+    void cycleScale();
+
+    PadMirrorProcessor& processor;
+    pm::ui::MirrorLookAndFeel lookAndFeel;
+    juce::TooltipWindow tooltips { this, 600 };
+    MirrorPanel panel;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (PadMirrorEditor)
+};
