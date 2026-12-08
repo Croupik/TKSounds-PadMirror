@@ -1,6 +1,6 @@
 ﻿# Zrzut okna programu (np. Standalone PadMirror) do PNG - do podglądu wyglądu bez DAW-a.
 #   .\Tools\capture_window.ps1 -Exe "build\PadMirror_artefacts\Release\Standalone\TKSounds PadMirror.exe" -Out shot.png
-param([Parameter(Mandatory)][string]$Exe, [Parameter(Mandatory)][string]$Out, [int]$WaitMs = 3500)
+param([Parameter(Mandatory)][string]$Exe, [Parameter(Mandatory)][string]$Out, [int]$WaitMs = 3500, [int]$ClickX = -1, [int]$ClickY = -1)
 
 Add-Type -AssemblyName System.Drawing
 Add-Type @'
@@ -11,6 +11,9 @@ public static class WinCap {
     [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
     [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h, IntPtr hdc, uint flags);
     [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+    [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32.dll")] public static extern void mouse_event(uint f, int x, int y, uint d, UIntPtr e);
+    [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
 }
 '@
 [WinCap]::SetProcessDPIAware() | Out-Null
@@ -23,6 +26,12 @@ try {
     if ($h -eq [IntPtr]::Zero) { throw 'brak okna' }
     $r = New-Object WinCap+RECT
     [WinCap]::GetWindowRect($h, [ref]$r) | Out-Null
+    if ($ClickX -ge 0) {   # opcjonalne kliknięcie (np. otwarcie instrukcji) - współrzędne względem okna
+        [WinCap]::SetForegroundWindow($h) | Out-Null; Start-Sleep -Milliseconds 300
+        [WinCap]::SetCursorPos($r.Left + $ClickX, $r.Top + $ClickY) | Out-Null
+        [WinCap]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); [WinCap]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
+        Start-Sleep -Milliseconds 700
+    }
     $w = $r.Right - $r.Left; $hgt = $r.Bottom - $r.Top
     $bmp = New-Object System.Drawing.Bitmap $w, $hgt
     $g = [System.Drawing.Graphics]::FromImage($bmp)

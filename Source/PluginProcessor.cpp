@@ -45,8 +45,9 @@ PadMirrorProcessor::PadMirrorProcessor()
 
     uploader = std::make_unique<pm::NullSampleUploader>();
 
-    outMidi.ensureSize (8192);
-    injectedMidi.ensureSize (8192);
+    for (auto* b : { &outMidi, &injectedMidi, &deviceMidi, &hostFiltered, &mirrorMidi })
+        b->ensureSize (8192);
+    deviceNoteMs.fill (-1.0e9);
 
     bridge.setInputHandler ([this] (const uint8_t* bytes, int size) { handleDeviceInput (bytes, size); });
     bridge.refresh();
@@ -73,8 +74,8 @@ PadMirrorProcessor::~PadMirrorProcessor()
 
 void PadMirrorProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 {
-    outMidi.ensureSize ((size_t) juce::jmax (8192, samplesPerBlock * 16));
-    injectedMidi.ensureSize ((size_t) juce::jmax (8192, samplesPerBlock * 16));
+    for (auto* b : { &outMidi, &injectedMidi, &deviceMidi, &hostFiltered, &mirrorMidi })
+        b->ensureSize ((size_t) juce::jmax (8192, samplesPerBlock * 16));
     sampler.prepare (sampleRate);
 }
 
@@ -138,6 +139,7 @@ void PadMirrorProcessor::timerCallback()
     {
         lastModeSeenByTimer = mode;
         bridge.setPortWanted (mode == pm::param::bridgeDirect);
+        bridge.setInputWanted (mode != pm::param::bridgeOff);
     }
 
     applyKnobs();
@@ -159,7 +161,16 @@ void PadMirrorProcessor::handleDeviceInput (const uint8_t* bytes, int size)
         m.bytes[i] = bytes[i];
     midiInQueue.push (m);
 
-    if (size < 3 || (bytes[0] & 0xF0) != 0xB0)
+    const int type = bytes[0] & 0xF0;
+
+    if (size == 3 && (type == 0x90 || type == 0x80))
+    {
+        m.sendAtMs = pm::hiResNowMs();
+        deviceNotes.push (m);    // pady / sekwencer urządzenia -> lustro (wątek audio)
+        return;
+    }
+
+    if (size < 3 || type != 0xB0)
         return;
 
     const int knobIndex = bytes[1] == pm::param::cc::fxX ? 0 : (bytes[1] == pm::param::cc::fxY ? 1 : -1);
@@ -478,20 +489,133 @@ void PadMirrorProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::M
     hostBpm.store (ts.bpm, std::memory_order_relaxed);
     hostPlaying.store (ts.playing, std::memory_order_relaxed);
 
+    // --- nuty z urządzenia (pady / sekwencer urządzenia) -------------------------------------------------
+    // Grają lustro, ale nie wracają do urządzenia. Gdy DAW też podaje wejście urządzenia na ten tor
+    // (np. żeby nagrać pattern w piano rollu), ta sama nuta przyjdzie drugi raz z hosta - pomijamy ją,
+    // inaczej urządzenie zagrałoby ją podwójnie.
+    //
+    // Pattern urządzenia wysyła każdy krok jako nutę 60 na kanale MIDI pada (ustawienie pada w urządzeniu),
+    // więc pad rozpoznajemy po kanale: kanał 2..16 przypisany padowi w oknie -> nuta tego pada.
+    std::array<int, 17> padForChannel;
+    padForChannel.fill (-1);
+    for (int pad = pm::numPads - 1; pad >= 0; --pad)
+    {
+        const int ch = library.settings (pad).patternChannel.load (std::memory_order_relaxed);
+        if (ch >= 2 && ch <= 16)
+            padForChannel[(size_t) ch] = pad;
+    }
+
+    deviceMidi.clear();
+    while (auto* m = deviceNotes.peek())
+    {
+        uint8_t bytes[3] { m->bytes[0], m->bytes[1], m->bytes[2] };
+        const int note = bytes[1] & 0x7F;
+        const int channel = (bytes[0] & 0x0F) + 1;
+        const bool on = (bytes[0] & 0xF0) == 0x90 && bytes[2] > 0;
+
+        if (on)
+        {
+            deviceNoteMs[(size_t) note] = m->sendAtMs;
+            deviceNoteCount[(size_t) note] = (uint8_t) juce::jmin (16, deviceNoteCount[(size_t) note] + 1);
+        }
+
+        if (const int mapped = padForChannel[(size_t) channel]; mapped >= 0)
+        {
+            bytes[0] = (uint8_t) (bytes[0] & 0xF0);           // kanał 1
+            bytes[1] = (uint8_t) pm::noteForPad (mapped);
+        }
+
+        deviceMidi.addEvent (bytes, 3, 0);
+        deviceNotes.pop();
+    }
+
+    hostFiltered.clear();
+    bool filtered = false;
     for (const auto meta : midi)
+    {
+        const auto* raw = meta.data;
+        const int type = meta.numBytes >= 3 ? (raw[0] & 0xF0) : 0;
+        const int note = meta.numBytes >= 2 ? (raw[1] & 0x7F) : 0;
+
+        if (type == 0x90 && raw[2] > 0)
+        {
+            const double since = ts.blockWallMs - deviceNoteMs[(size_t) note];
+            if (since >= echoWindowMs)
+                deviceNoteCount[(size_t) note] = 0;     // stare nuty urządzenia bez echa (DAW ich nie podaje)
+
+            if (since >= -50.0 && since < echoWindowMs && deviceNoteCount[(size_t) note] > 0)
+            {
+                if (--deviceNoteCount[(size_t) note] == 0)
+                    deviceNoteMs[(size_t) note] = -1.0e9;
+                ++echoNoteOff[(size_t) note];
+                filtered = true;
+                continue;
+            }
+        }
+        else if ((type == 0x80 || (type == 0x90 && raw[2] == 0)) && echoNoteOff[(size_t) note] > 0)
+        {
+            --echoNoteOff[(size_t) note];
+            filtered = true;
+            continue;
+        }
+
+        // Nuty patternu nagrane w DAW-ie z kanałem pada (np. FL zapisuje kanał): ta sama zamiana na nutę pada.
+        if ((type == 0x90 || type == 0x80) && meta.numBytes >= 3)
+        {
+            if (const int mapped = padForChannel[(size_t) ((raw[0] & 0x0F) + 1)]; mapped >= 0)
+            {
+                const uint8_t remapped[3] { (uint8_t) type, (uint8_t) pm::noteForPad (mapped), raw[2] };
+                hostFiltered.addEvent (remapped, 3, meta.samplePosition);
+                filtered = true;
+                continue;
+            }
+        }
+
+        hostFiltered.addEvent (raw, meta.numBytes, meta.samplePosition);
+    }
+
+    const juce::MidiBuffer& fromHost = filtered ? hostFiltered : midi;
+
+    // Lustro gra nuty z hosta i z urządzenia.
+    const juce::MidiBuffer* mirrorInput = &fromHost;
+    if (! deviceMidi.isEmpty())
+    {
+        mirrorMidi.clear();
+        mirrorMidi.addEvents (fromHost, 0, -1, 0);
+        mirrorMidi.addEvents (deviceMidi, 0, -1, 0);
+        mirrorInput = &mirrorMidi;
+    }
+
+    const bool keys = pKeysMode->load() > 0.5f;
+    const int keysPadIndex = juce::jlimit (0, pm::numPads - 1, juce::roundToInt (pKeysPad->load()));
+
+    for (const auto meta : *mirrorInput)
     {
         const auto msg = meta.getMessage();
         if (msg.isNoteOn())
         {
-            const int pad = pKeysMode->load() > 0.5f ? juce::jlimit (0, pm::numPads - 1, juce::roundToInt (pKeysPad->load()))
-                                                     : pm::padForNote (msg.getNoteNumber());
+            const int pad = keys ? keysPadIndex : pm::padForNote (msg.getNoteNumber());
             if (pad >= 0)
                 padHits[(size_t) pad].fetch_add (1, std::memory_order_relaxed);
         }
     }
 
+    for (const auto meta : deviceMidi)
+    {
+        const auto msg = meta.getMessage();
+        if (msg.isNoteOn())
+        {
+            const int pad = keys ? keysPadIndex : pm::padForNote (msg.getNoteNumber());
+            if (pad >= 0)
+            {
+                lastDevicePad.store (pad, std::memory_order_relaxed);
+                deviceHits.fetch_add (1, std::memory_order_relaxed);
+            }
+        }
+    }
+
     outMidi.clear();
-    processDeviceMidi (midi, buffer.getNumSamples(), ts, realtime);
+    processDeviceMidi (fromHost, buffer.getNumSamples(), ts, realtime);
 
     // --- lustro -------------------------------------------------------------------------------------
     buffer.clear();
@@ -531,7 +655,7 @@ void PadMirrorProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::M
         bp.keysMode = pKeysMode->load() > 0.5f;
         bp.keysPad = juce::roundToInt (pKeysPad->load());
 
-        sampler.process (midi, buffer.getNumSamples(), bp, outs, enabled);
+        sampler.process (*mirrorInput, buffer.getNumSamples(), bp, outs, enabled);
     }
 
     hostMidi.swapWith (outMidi);

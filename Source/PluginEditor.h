@@ -6,6 +6,7 @@
 #include "UI/PadGrid.h"
 #include "UI/PadInspector.h"
 #include "UI/DevicePanel.h"
+#include "UI/HelpOverlay.h"
 
 /** Cały panel w rozmiarze bazowym; edytor skaluje go transformacją (100 / 125 / 150 / 200 % albo dowolnie,
     przeciągając róg) - wszystko jest wektorowe, więc ostre w każdej skali. */
@@ -63,13 +64,16 @@ private:
     juce::Label delayLabel, levelLabel;
     std::unique_ptr<SliderAttachment> delayAttachment, levelAttachment;
 
-    juce::TextButton scaleButton { "100%" };
+    juce::TextButton scaleButton { "100%" }, helpButton { "?" };
+    pm::ui::HelpOverlay help;
 
     std::unique_ptr<juce::FileChooser> chooser;
     std::array<uint32_t, pm::numPads> lastHits {};
     int selectedPad = 0;
     int lastHitPad = -1;
     int tick = 0;
+    uint32_t lastDeviceHits = 0;
+    int lastDeviceGroup = -1;
 
     JUCE_DECLARE_NON_COPYABLE (MirrorPanel)
 };

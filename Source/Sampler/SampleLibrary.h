@@ -20,6 +20,7 @@ namespace pm
         std::atomic<int> output { 0 };            // 0 = main, 1..16 = out 1..16
         std::atomic<int> character { 0 };         // DeviceCharacter
         std::atomic<int> deviceSlot { 0 };        // etap 2: slot dźwięku w urządzeniu 1..999 (0 = brak)
+        std::atomic<int> patternChannel { 0 };    // kanał MIDI, na którym urządzenie wysyła ten pad z patternu (2..16, 0 = brak)
     };
 
     /** Sample 48 padów: ładowanie w tle, bezpieczna wymiana między wątkami, zapis / odczyt stanu.

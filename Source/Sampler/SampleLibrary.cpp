@@ -8,7 +8,7 @@ namespace pm
     {
         const juce::Identifier padTag ("Pad"), indexAttr ("index"), pathAttr ("path"), gainAttr ("gainDb"),
                                panAttr ("pan"), pitchAttr ("pitch"), gateAttr ("gate"), outputAttr ("output"),
-                               characterAttr ("character"), slotAttr ("deviceSlot");
+                               characterAttr ("character"), slotAttr ("deviceSlot"), patternChAttr ("patternChannel");
 
         constexpr double retireDelayMs = 3000.0;
     }
@@ -54,6 +54,7 @@ namespace pm
             s.output = defaultOutputForPad (pad);
             s.character = 0;
             s.deviceSlot = 0;
+            s.patternChannel = 0;
         }
     }
 
@@ -237,6 +238,7 @@ namespace pm
             p.setProperty (outputAttr, s.output.load(), nullptr);
             p.setProperty (characterAttr, s.character.load(), nullptr);
             p.setProperty (slotAttr, s.deviceSlot.load(), nullptr);
+            p.setProperty (patternChAttr, s.patternChannel.load(), nullptr);
             tree.appendChild (p, nullptr);
         }
 
@@ -266,6 +268,8 @@ namespace pm
             s.output = juce::jlimit (0, numAuxOutputs, (int) p.getProperty (outputAttr, defaultOutputForPad (pad)));
             s.character = juce::jlimit (0, numCharacterRates, (int) p.getProperty (characterAttr, 0));
             s.deviceSlot = juce::jlimit (0, maxDeviceSlot, (int) p.getProperty (slotAttr, 0));
+            const int pc = (int) p.getProperty (patternChAttr, 0);
+            s.patternChannel = (pc >= 2 && pc <= 16) ? pc : 0;
             paths[(size_t) pad] = p.getProperty (pathAttr).toString();
         }
 

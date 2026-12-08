@@ -57,6 +57,10 @@ namespace pm
         /** Zamyka port (np. przy przełączeniu na tryb "przez hosta", żeby zwolnić go dla DAW-a). */
         void setPortWanted (bool shouldBeOpen);
 
+        /** Wejście MIDI urządzenia (pady / sekwencer urządzenia -> lustro). Niezależne od wyjścia: działa też
+            w trybie "przez hosta" (Windows MIDI Services pozwala dzielić port z DAW-em). */
+        void setInputWanted (bool shouldBeOpen);
+
         static bool looksLikeTargetDevice (const juce::String& deviceName);
 
         // --- dowolny wątek poza audio -------------------------------------------------------------
@@ -120,6 +124,7 @@ namespace pm
         juce::String selectedIdentifier, selectedName;
         bool autoDetect = true;
         bool portWanted = true;
+        bool inputWanted = true;
         bool userChoseNone = false;
         State state = State::off;
         juce::String message;

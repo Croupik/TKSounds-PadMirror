@@ -41,7 +41,7 @@ namespace pm::ui
         juce::Slider gain, pan, pitch, slot;
         juce::Label outHint, gainLabel, panLabel, pitchLabel, slotLabel, modeLabel, outLabel, charLabel;
         juce::TextButton oneShot { "one-shot" }, gate { "gate" };
-        juce::ComboBox output;
+        juce::ComboBox output, patternChannel;
         std::array<juce::TextButton, 4> character;
         juce::TextButton uploadButton { "upload" };
     };

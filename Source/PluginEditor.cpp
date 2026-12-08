@@ -150,12 +150,18 @@ MirrorPanel::MirrorPanel (PadMirrorProcessor& p)
     scaleButton.setTooltip ("rozmiar okna");
     addAndMakeVisible (scaleButton);
 
+    helpButton.setTooltip ("instrukcja");
+    helpButton.onClick = [this] { help.setVisible (! help.isVisible()); help.toFront (false); };
+    addAndMakeVisible (helpButton);
+    addChildComponent (help);
+
     // stan okna
     selectGroup ((int) apvts.state.getProperty (uiGroupProp, 0));
     selectPad ((int) apvts.state.getProperty (uiPadProp, 0));
 
     for (int i = 0; i < pm::numPads; ++i)
         lastHits[(size_t) i] = processor.getPadHitCount (i);
+    lastDeviceHits = processor.getDeviceHitCount();
 
     library.addChangeListener (this);
     updatePads();
@@ -293,6 +299,22 @@ void MirrorPanel::timerCallback()
         }
     }
 
+    // Grupa wybrana na urządzeniu: urządzenie jej nie wysyła, więc okno idzie za padami granymi na urządzeniu
+    // (dopiero gdy dwa uderzenia z rzędu są z tej samej grupy - pattern grający kilka grup nie skacze po oknie).
+    const auto deviceHitCount = processor.getDeviceHitCount();
+    if (deviceHitCount != lastDeviceHits)
+    {
+        lastDeviceHits = deviceHitCount;
+        const int pad = processor.getLastDevicePad();
+        if (pm::isValidPad (pad))
+        {
+            const int g = pm::groupOfPad (pad);
+            if (g == lastDeviceGroup && g != grid.getGroup())
+                selectGroup (g);
+            lastDeviceGroup = g;
+        }
+    }
+
     for (auto& p : grid.getPads())
         p.advanceFlash (0.09f);
 
@@ -396,6 +418,8 @@ void MirrorPanel::paint (juce::Graphics& g)
 void MirrorPanel::resized()
 {
     scaleButton.setBounds (baseWidth - 24 - 64, 12, 64, 24);
+    helpButton.setBounds (baseWidth - 24 - 64 - 34, 12, 26, 24);
+    help.setBounds (getLocalBounds().withTrimmedTop (44));
 
     display.setBounds (24, 58, 290, 124);
 
@@ -414,7 +438,7 @@ void MirrorPanel::resized()
 
     grid.setBounds (344, 58, 328, 454);
 
-    devicePanel.setBounds (700, 70, 276, 126);
+    devicePanel.setBounds (700, 70, 276, 114);
     inspector.setBounds (700, 200, 276, 316);
 
     clockToggle.setBounds (24, 536, 90, 26);

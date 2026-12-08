@@ -171,6 +171,18 @@ namespace pm
         refresh();
     }
 
+    void MidiBridge::setInputWanted (bool shouldBeOpen)
+    {
+        {
+            const juce::ScopedLock sl (infoLock);
+            if (inputWanted == shouldBeOpen)
+                return;
+            inputWanted = shouldBeOpen;
+        }
+
+        refresh();
+    }
+
     bool MidiBridge::selectDevice (const juce::String& identifier)
     {
         const auto list = juce::MidiOutput::getAvailableDevices();
@@ -198,13 +210,14 @@ namespace pm
         const auto now = hiResNowMs();
 
         juce::MidiDeviceInfo target;
-        bool haveTarget = false, wanted = true;
+        bool haveTarget = false, wanted = true, inWanted = true;
         juce::String openId;
 
         {
             const juce::ScopedLock sl (infoLock);
             devices = list;
             wanted = portWanted;
+            inWanted = inputWanted;
 
             if (selectedIdentifier.isNotEmpty() || selectedName.isNotEmpty())
             {
@@ -245,7 +258,7 @@ namespace pm
         if (! wanted)
         {
             closePort();
-            updateInput (false, {});
+            updateInput (inWanted && haveTarget, haveTarget ? target.name : juce::String());
             const juce::ScopedLock sl (infoLock);
             state = State::off;
             message = "midi idzie przez hosta (port zwolniony dla DAW-a)";
@@ -274,7 +287,7 @@ namespace pm
             }
         }
 
-        updateInput (isOpen(), haveTarget ? target.name : juce::String());
+        updateInput (inWanted && haveTarget, haveTarget ? target.name : juce::String());
 
         const juce::ScopedLock sl (infoLock);
 

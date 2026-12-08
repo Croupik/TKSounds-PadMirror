@@ -64,6 +64,10 @@ public:
     /** Licznik nut odebranych na każdym padzie - UI porównuje go, żeby błysnąć padem. */
     uint32_t getPadHitCount (int pad) const noexcept { return padHits[(size_t) pad].load (std::memory_order_relaxed); }
 
+    /** Pady zagrane na urządzeniu: licznik i ostatni pad - okno przełącza się na jego grupę. */
+    uint32_t getDeviceHitCount() const noexcept { return deviceHits.load (std::memory_order_relaxed); }
+    int getLastDevicePad() const noexcept       { return lastDevicePad.load (std::memory_order_relaxed); }
+
     /** Ostatnie komunikaty z urządzenia (MIDI in) jako tekst do podglądu - tylko wątek wiadomości. */
     juce::String getMidiInText();
 
@@ -108,6 +112,14 @@ private:
     bool lastPickupEnabled = true;
 
     pm::ShortMidiQueue<256> midiInQueue;          // pisze wątek MIDI, czyta wątek wiadomości
+    pm::ShortMidiQueue<1024> deviceNotes;         // nuty z urządzenia: pisze wątek MIDI, czyta wątek audio
+    juce::MidiBuffer deviceMidi, hostFiltered, mirrorMidi;
+    std::array<double, 128> deviceNoteMs {};      // wątek audio: kiedy urządzenie zagrało nutę (dla filtra echa)
+    std::array<uint8_t, 128> deviceNoteCount {};  // ile nut urządzenia czeka na swoje echo z hosta
+    std::array<uint8_t, 128> echoNoteOff {};
+    static constexpr double echoWindowMs = 300.0;
+    std::atomic<int> lastDevicePad { -1 };
+    std::atomic<uint32_t> deviceHits { 0 };
     juce::StringArray midiInLines;                // wątek wiadomości
 
     std::atomic<float>* pMode = nullptr;

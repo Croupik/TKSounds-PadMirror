@@ -75,6 +75,19 @@ namespace pm::ui
         for (int i = 1; i <= numAuxOutputs; ++i)
             output.addItem ("out " + juce::String (i), i + 1);
         output.onChange = [this] { library.settings (pad).output = output.getSelectedId() - 1; refresh(); };
+
+        patternChannel.addItem ("ch --", 1);
+        for (int ch = 2; ch <= 16; ++ch)
+            patternChannel.addItem ("ch " + juce::String (ch).paddedLeft ('0', 2), ch);
+        patternChannel.setTooltip (juce::String::fromUTF8 ("pattern urządzenia: kanał midi tego pada (urządzenie: shift + sound, strona midi, gałka x).\n"
+                                                          "urządzenie wysyła kroki patternu jako nutę 60 na kanale pada - plugin rozpoznaje pad po kanale.\n"
+                                                          "ustaw każdemu padowi z patternu inny kanał 2-16 (1 zostaje dla padów granych na żywo)."));
+        patternChannel.onChange = [this]
+        {
+            const int id = patternChannel.getSelectedId();
+            library.settings (pad).patternChannel = id >= 2 ? id : 0;
+        };
+        addAndMakeVisible (patternChannel);
         outHint.setFont (mono (11.0f));
         outHint.setColour (juce::Label::textColourId, colours::orange);
         addAndMakeVisible (outHint);
@@ -170,6 +183,7 @@ namespace pm::ui
         pitch.setValue (s.pitch.load(), juce::dontSendNotification);
         slot.setValue (s.deviceSlot.load(), juce::dontSendNotification);
         output.setSelectedId (s.output.load() + 1, juce::dontSendNotification);
+        patternChannel.setSelectedId (s.patternChannel.load() >= 2 ? s.patternChannel.load() : 1, juce::dontSendNotification);
 
         const int assigned = s.output.load();
         const int actual = effectiveBus != nullptr ? effectiveBus (assigned) : assigned;
@@ -223,8 +237,10 @@ namespace pm::ui
         gate.setBounds (mode);
 
         auto outRow = row (outLabel, 24);
-        output.setBounds (outRow.removeFromLeft (100));
-        outRow.removeFromLeft (6);
+        output.setBounds (outRow.removeFromLeft (86));
+        outRow.removeFromLeft (4);
+        patternChannel.setBounds (outRow.removeFromLeft (66));
+        outRow.removeFromLeft (4);
         outHint.setBounds (outRow);
 
         auto chars = row (charLabel, 24);

@@ -99,6 +99,40 @@ Jeśli DAW nie włączył jakiegoś wyjścia, pad przypisany do niego gra na *ma
 - Port MIDI: jeśli LUNA ma otwarte wyjście MIDI urządzenia, użyj w pluginie trybu **host** albo wyłącz
   to urządzenie w ustawieniach MIDI LUNA, żeby tryb **port** (z zegarem) mógł go otworzyć.
 
+## Sterowanie z urządzenia (urządzenie -> plugin / DAW)
+
+Sprawdzone na sprzęcie (Windows, FL Studio otwarte w tle): urządzenie wysyła przez USB **nuty padów i nagranego
+patternu** (np. pad grupy C = nuta 60, kanał 1) oraz **start / stop**. **Nie wysyła** zmiany grupy, gałek dźwięku
+ani przycisku record – tego żaden plugin nie odczyta.
+
+- **Pady i pattern urządzenia grają lustro** (tryb *port* albo *host*): plugin sam otwiera wejście MIDI urządzenia
+  (Windows MIDI Services pozwala dzielić port z FL). Pad w oknie miga, a okno przechodzi na grupę, z której grasz
+  (po dwóch uderzeniach z tej samej grupy – pattern z kilku grup nie skacze po oknie).
+- **Pattern z urządzenia**: odtwarzany pattern wysyła **każdy krok jako nutę 60** (wysokość kroku) **na kanale MIDI pada**
+  (sprawdzone na sprzęcie; nuta główna pada tego nie zmienia, zmienia tylko nutę pada granego na żywo). Pady
+  rozróżnia się więc kanałem: w urządzeniu każdemu padowi z patternu ustaw inny kanał 2–16 (SHIFT + SOUND, strona
+  MIDI, gałka X), a w pluginie przy tym samym padzie wybierz ten sam kanał w polu **ch** obok wyjścia. Kanał 1
+  zostaw dla padów granych na żywo (wysyłają nuty 36–83 na kanale 1). Kanał nieprzypisany = nuta 60 trafia
+  w pad „.” grupy C.
+- **Nagrywanie nut z urządzenia w FL**: wejście „EP-133” w *Options › MIDI settings* włączone i skierowane na kanał
+  pluginu. Nuty, które przyszły z urządzenia i wracają przez FL, plugin rozpoznaje (ta sama nuta do 300 ms) i nie
+  odsyła ich do urządzenia – nic nie gra podwójnie. Nagrane w piano rollu nuty później grają urządzenie normalnie.
+- **Play / record na urządzeniu → FL**: plugin nie może sterować transportem DAW-a, więc robi to skrypt FL
+  `Tools/FL/TKSounds EP-133/device_TKSounds_EP133.py` (folder kopiujesz do
+  `Dokumenty\Image-Line\FL Studio\Settings\Hardware`, w *MIDI settings* wejście EP-133 → *Controller type*
+  „TKSounds EP-133”). Start / continue z urządzenia włącza nagrywanie i odtwarzanie w FL, stop zatrzymuje.
+  Urządzenie musi wtedy **wysyłać** zegar (SHIFT + ERASE → **102**), a w pluginie wyłącz **clock**.
+- Dwa sposoby pracy:
+  - **FL prowadzi** (urządzenie 101 = odbiór zegara, plugin *clock* włączony): Play w FL startuje urządzenie.
+  - **urządzenie prowadzi** (102 = wysyłanie, plugin *clock* wyłączony, skrypt FL): Play na urządzeniu startuje FL.
+  Przy zegarze 100 (wyłączony, domyślnie) urządzenie ani nie rusza od startu z FL, ani FL od urządzenia.
+
+### Diagnoza na sprzęcie
+
+`build\PadMirrorProbe_artefacts\Release\PadMirrorProbe.exe` (budowane przez CMake, target `PadMirrorProbe`):
+`listen 60` – co przychodzi z urządzenia; `notes` – wysyła nuty na kanałach 1–16 i mierzy dźwięk z wejścia
+USB audio urządzenia; `fx` – CC 12 / 13 w trakcie dźwięku; `clock` – start + zegar 4 s.
+
 ## Clock, transport i opóźnienie (każdy DAW)
 
 ### Clock i transport
@@ -141,7 +175,7 @@ urządzenia w ustawieniach MIDI DAW-a (wyjście może zostać używane przez plu
 
 Według oficjalnego przewodnika (sekcja SYSTEM): ustawienia systemowe otwiera **SHIFT + ERASE**, a parametry
 wybiera się kodami liczbowymi. MIDI clock: **100** = wyłączony (domyślnie), **101** = tylko odbiór,
-**102** = tylko wysyłanie – dla PadMirror ustaw **101** (odbiór). Kanał MIDI ustaw zgodnie z sekcją MIDI
+**102** = tylko wysyłanie – dla PadMirror ustaw **101** (odbiór), a gdy Play na urządzeniu ma startować FL – **102** (patrz „Sterowanie z urządzenia”). Kanał MIDI ustaw zgodnie z sekcją MIDI
 przewodnika (taki sam jak pole **ch** w pluginie). Sprawdź przewodnik dla swojej wersji firmware:
 <https://teenage.engineering/guides/ep-133/system>.
 
@@ -181,6 +215,9 @@ Source/
   PluginProcessor / PluginEditor / Parameters
 Tests/           testy jednostkowe (juce::UnitTest)
 Tools/capture_window.ps1   zrzut okna Standalone do PNG
+Tools/midi_monitor.ps1     zapis MIDI z urządzenia do pliku (winmm)
+Tools/Probe/               PadMirrorProbe - test urządzenia na sprzęcie (MIDI + pomiar USB audio)
+Tools/FL/                  skrypt kontrolera FL Studio (play / record z urządzenia)
 ```
 
 Wątek audio nie alokuje i nie blokuje: MIDI do portu idzie przez kolejkę bez blokad do wątku zegara, transport
