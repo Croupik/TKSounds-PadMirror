@@ -19,6 +19,7 @@ namespace pm::param
     inline constexpr auto keysMode       = "keysMode";
     inline constexpr auto keysPad        = "keysPad";
     inline constexpr auto multiOut       = "multiOut";       // false = wszystkie pady na main
+    inline constexpr auto knobPickup     = "knobPickup";     // miękkie przejęcie gałek X / Y urządzenia
 
     inline juce::String mute (int group)  { return "mute" + juce::String::charToString ((juce::juce_wchar) ('A' + group)); }
     inline juce::String solo (int group)  { return "solo" + juce::String::charToString ((juce::juce_wchar) ('A' + group)); }

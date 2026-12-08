@@ -36,7 +36,67 @@ namespace pm
 
     MidiBridge::~MidiBridge()
     {
+        closeInput();
         closePort();
+    }
+
+    juce::String MidiBridge::getInputMessage() const
+    {
+        const juce::ScopedLock sl (infoLock);
+        return inputMessage;
+    }
+
+    void MidiBridge::closeInput()
+    {
+        if (input != nullptr)
+            input->stop();
+
+        input.reset();
+        inputForDevice.clear();
+        inputOpen.store (false, std::memory_order_release);
+    }
+
+    void MidiBridge::updateInput (bool wanted, const juce::String& deviceName)
+    {
+        if (! wanted || deviceName.isEmpty())
+        {
+            closeInput();
+            const juce::ScopedLock sl (infoLock);
+            inputMessage.clear();
+            failedInputName.clear();
+            return;
+        }
+
+        if (input != nullptr && inputForDevice == deviceName)
+            return;
+
+        closeInput();
+
+        // Wejście tego samego urządzenia: ta sama nazwa, a gdy jej nie ma - pierwsze rozpoznane po nazwie.
+        juce::MidiDeviceInfo target;
+        for (auto& d : juce::MidiInput::getAvailableDevices())
+            if (d.name == deviceName || (target.identifier.isEmpty() && looksLikeTargetDevice (d.name)))
+                target = d;
+
+        juce::String msg;
+
+        if (target.identifier.isEmpty())
+            msg = pl ("midi in: brak wejścia urządzenia");
+        else if (auto in = juce::MidiInput::openDevice (target.identifier, &inputCallback))
+        {
+            in->start();
+            input = std::move (in);
+            inputForDevice = deviceName;
+            inputOpen.store (true, std::memory_order_release);
+            msg = pl ("midi in: ") + target.name;
+        }
+        else
+        {
+            msg = pl ("midi in zajęte - wyłącz wejście urządzenia w ustawieniach MIDI DAW-a (gałki nie będą przejmowane)");
+        }
+
+        const juce::ScopedLock sl (infoLock);
+        inputMessage = msg;
     }
 
     bool MidiBridge::looksLikeTargetDevice (const juce::String& deviceName)
@@ -185,6 +245,7 @@ namespace pm
         if (! wanted)
         {
             closePort();
+            updateInput (false, {});
             const juce::ScopedLock sl (infoLock);
             state = State::off;
             message = "midi idzie przez hosta (port zwolniony dla DAW-a)";
@@ -212,6 +273,8 @@ namespace pm
                 lastFailedOpenMs = now;
             }
         }
+
+        updateInput (isOpen(), haveTarget ? target.name : juce::String());
 
         const juce::ScopedLock sl (infoLock);
 

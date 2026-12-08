@@ -51,6 +51,13 @@ namespace pm::ui
         status.setMinimumHorizontalScale (1.0f);
         addAndMakeVisible (status);
 
+        midiIn.setFont (mono (11.0f));
+        midiIn.setColour (juce::Label::textColourId, colours::inkSoft);
+        midiIn.setMinimumHorizontalScale (0.7f);
+        midiIn.setTooltip (juce::String::fromUTF8 ("ostatnie komunikaty z urządzenia (midi in) - przekręć gałkę x / y,\n"
+                                                   "żeby sprawdzić, czy urządzenie wysyła cc12 / cc13"));
+        addAndMakeVisible (midiIn);
+
         update();
     }
 
@@ -113,6 +120,13 @@ namespace pm::ui
             status.setText (st.message, juce::dontSendNotification);
             status.setTooltip (st.message);
         }
+
+        if (midiInText != nullptr)
+        {
+            const auto text = midiInText();
+            if (midiIn.getText() != text)
+                midiIn.setText (text, juce::dontSendNotification);
+        }
     }
 
     void DevicePanel::resized()
@@ -132,6 +146,7 @@ namespace pm::ui
         port.setBounds (line2);
         r.removeFromTop (4);
 
+        midiIn.setBounds (r.removeFromBottom (16));
         status.setBounds (r);
     }
 }

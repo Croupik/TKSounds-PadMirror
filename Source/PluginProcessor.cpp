@@ -35,6 +35,7 @@ PadMirrorProcessor::PadMirrorProcessor()
     pKeysMode      = apvts.getRawParameterValue (keysMode);
     pKeysPad       = apvts.getRawParameterValue (keysPad);
     pMultiOut      = apvts.getRawParameterValue (multiOut);
+    pPickup        = apvts.getRawParameterValue (knobPickup);
 
     for (int g = 0; g < pm::numGroups; ++g)
     {
@@ -47,14 +48,16 @@ PadMirrorProcessor::PadMirrorProcessor()
     outMidi.ensureSize (8192);
     injectedMidi.ensureSize (8192);
 
+    bridge.setInputHandler ([this] (const uint8_t* bytes, int size) { handleDeviceInput (bytes, size); });
     bridge.refresh();
     clock.start();
-    startTimer (100);
+    startTimer (25);
 }
 
 PadMirrorProcessor::~PadMirrorProcessor()
 {
     stopTimer();
+    bridge.stopInput();    // handler wejścia używa pól procesora niszczonych przed mostem
 
     // Nuty, które zostały wciśnięte w urządzeniu, wyłączamy bezpośrednio (wątek audio już nie działa).
     if (lastMode == pm::param::bridgeDirect && bridge.isOpen())
@@ -137,9 +140,130 @@ void PadMirrorProcessor::timerCallback()
         bridge.setPortWanted (mode == pm::param::bridgeDirect);
     }
 
+    applyKnobs();
+
     // Lista portów / podłączenie / ponowienie otwarcia co 2 s.
-    if (++timerTicks % 20 == 0)
+    if (++timerTicks % 80 == 0)
         bridge.refresh();
+}
+
+//==================================================================================================
+void PadMirrorProcessor::handleDeviceInput (const uint8_t* bytes, int size)
+{
+    if (size < 1 || size > 3 || bytes[0] >= 0xF8)
+        return;    // zegar / active sensing z urządzenia i sysex pomijamy
+
+    pm::ShortMidi m;
+    m.size = (uint8_t) size;
+    for (int i = 0; i < size; ++i)
+        m.bytes[i] = bytes[i];
+    midiInQueue.push (m);
+
+    if (size < 3 || (bytes[0] & 0xF0) != 0xB0)
+        return;
+
+    const int knobIndex = bytes[1] == pm::param::cc::fxX ? 0 : (bytes[1] == pm::param::cc::fxY ? 1 : -1);
+    if (knobIndex < 0)
+        return;
+
+    auto* target = knobIndex == 0 ? pFxX : pFxY;
+    const int value = bytes[2] & 0x7F;
+    const int stored = juce::jlimit (0, 127, juce::roundToInt (target->load()));
+    const bool enabled = pPickup->load() > 0.5f;
+
+    pm::KnobPickup::Action action;
+    {
+        const juce::SpinLock::ScopedLockType sl (pickupLock);
+        action = pickups[(size_t) knobIndex].onKnob (value, stored, enabled);
+    }
+
+    if (action == pm::KnobPickup::Action::follow)
+    {
+        pendingKnob[(size_t) knobIndex].store (value);
+        knobState[(size_t) knobIndex].store (2);
+        return;
+    }
+
+    // Gałka jeszcze nie złapała zapisanej wartości: przywróć ją w urządzeniu od razu.
+    knobState[(size_t) knobIndex].store (1);
+
+    if ((int) pMode->load() == pm::param::bridgeDirect)
+    {
+        const int channel = juce::jlimit (1, 16, (int) pChannel->load());
+        const uint8_t cc[3] { (uint8_t) (0xB0 | (channel - 1)), bytes[1], (uint8_t) stored };
+        bridge.sendNow (cc, 3);
+    }
+}
+
+void PadMirrorProcessor::applyKnobs()
+{
+    const bool enabled = pPickup->load() > 0.5f;
+    const auto generation = bridge.getConnectionGeneration();
+    const bool resetAll = generation != pickupGeneration || enabled != lastPickupEnabled;
+    pickupGeneration = generation;
+    lastPickupEnabled = enabled;
+
+    for (int k = 0; k < 2; ++k)
+    {
+        auto* param = apvts.getParameter (k == 0 ? pm::param::fxX : pm::param::fxY);
+        auto* raw = k == 0 ? pFxX : pFxY;
+
+        const int v = pendingKnob[(size_t) k].exchange (-1);
+        if (v >= 0 && param != nullptr)
+        {
+            param->beginChangeGesture();
+            param->setValueNotifyingHost (param->convertTo0to1 ((float) v));
+            param->endChangeGesture();
+        }
+
+        const juce::SpinLock::ScopedLockType sl (pickupLock);
+        auto& p = pickups[(size_t) k];
+
+        if (resetAll)
+        {
+            p.reset();
+            knobState[(size_t) k].store (0);
+        }
+        else if (pendingKnob[(size_t) k].load() < 0)
+        {
+            // Zmiana z automatyki albo z okna pluginu: gałka musi ją znów "złapać".
+            p.parameterChanged (juce::jlimit (0, 127, juce::roundToInt (raw->load())));
+            if (! p.isPickedUp() && knobState[(size_t) k].load() == 2)
+                knobState[(size_t) k].store (1);
+        }
+    }
+}
+
+juce::String PadMirrorProcessor::getMidiInText()
+{
+    while (auto* m = midiInQueue.peek())
+    {
+        const uint8_t st = m->bytes[0];
+        const int type = st & 0xF0;
+        const auto d1 = juce::String (m->size > 1 ? (int) m->bytes[1] : 0).paddedLeft ('0', 3);
+        const auto d2 = juce::String (m->size > 2 ? (int) m->bytes[2] : 0).paddedLeft ('0', 3);
+        juce::String line;
+
+        if (type == 0xB0)      line = "cc" + juce::String ((int) m->bytes[1]) + "=" + d2;
+        else if (type == 0x90) line = "note " + d1 + " v" + d2;
+        else if (type == 0x80) line = "off " + d1;
+        else if (type == 0xC0) line = "prog " + d1;
+        else                   line = "0x" + juce::String::toHexString ((int) st);
+
+        if (st < 0xF0)
+            line << " ch" << juce::String ((st & 0x0F) + 1).paddedLeft ('0', 2);
+
+        midiInLines.add (line);
+        midiInQueue.pop();
+    }
+
+    while (midiInLines.size() > 2)
+        midiInLines.remove (0);
+
+    if (! bridge.isInputOpen())
+        return bridge.getInputMessage();
+
+    return midiInLines.isEmpty() ? juce::String ("in: -") : "in: " + midiInLines.joinIntoString (" | ");
 }
 
 //==================================================================================================
@@ -216,6 +340,11 @@ void PadMirrorProcessor::processDeviceMidi (const juce::MidiBuffer& in, int numS
         lastConnectionGeneration = generation;
         forceFx = true;    // świeżo otwarty port: wyślij aktualne FX X / Y
     }
+
+    // Każdy start transportu przywraca w urządzeniu zapisane FX X / Y (gałki mogły być przekręcone).
+    if (ts.playing && ! lastPlaying)
+        forceFx = true;
+    lastPlaying = ts.playing;
 
     clock.setActive (mode == bridgeDirect);
     clock.setClockEnabled (clockEnabled);

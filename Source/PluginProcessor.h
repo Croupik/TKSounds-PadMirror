@@ -6,6 +6,7 @@
 #include "Core/PadMap.h"
 #include "Core/OutputRouting.h"
 #include "Core/TransportSnapshot.h"
+#include "Core/KnobPickup.h"
 #include "Midi/MidiBridge.h"
 #include "Midi/ClockSender.h"
 #include "Sampler/SampleLibrary.h"
@@ -63,6 +64,12 @@ public:
     /** Licznik nut odebranych na każdym padzie - UI porównuje go, żeby błysnąć padem. */
     uint32_t getPadHitCount (int pad) const noexcept { return padHits[(size_t) pad].load (std::memory_order_relaxed); }
 
+    /** Ostatnie komunikaty z urządzenia (MIDI in) jako tekst do podglądu - tylko wątek wiadomości. */
+    juce::String getMidiInText();
+
+    /** Stan gałki X (0) / Y (1) urządzenia: 0 = nie ruszana, 1 = czeka na przejęcie, 2 = steruje. */
+    int getKnobState (int knob) const noexcept { return knobState[(size_t) (knob & 1)].load (std::memory_order_relaxed); }
+
 private:
     static BusesProperties createBuses();
     void timerCallback() override;
@@ -71,6 +78,10 @@ private:
     void emitToDevice (const uint8_t* bytes, int size, int samplePos, int mode, double blockWallMs, double sampleRate);
     void flushHeldNotes (int mode, int channel, double blockWallMs, double sampleRate);
     void processDeviceMidi (const juce::MidiBuffer& in, int numSamples, const pm::TransportState& ts, bool realtime);
+
+    // --- MIDI z urządzenia (wątek MIDI systemu) ------------------------------------------------------
+    void handleDeviceInput (const uint8_t* bytes, int size);
+    void applyKnobs();   // wątek wiadomości (timer)
 
     pm::MidiBridge bridge;
     pm::TransportSnapshot transport;
@@ -86,6 +97,18 @@ private:
     int lastMode = -1, lastChannel = -1, lastFxX = -1, lastFxY = -1;
     uint32_t lastConnectionGeneration = 0;
     bool hostClockPlaying = false;
+    bool lastPlaying = false;
+
+    // Gałki X / Y urządzenia: przejęcie (chronione pickupLock), wartość czekająca na timer, stan dla UI.
+    juce::SpinLock pickupLock;
+    std::array<pm::KnobPickup, 2> pickups;
+    std::array<std::atomic<int>, 2> pendingKnob { { -1, -1 } };
+    std::array<std::atomic<int>, 2> knobState { { 0, 0 } };
+    uint32_t pickupGeneration = 0;
+    bool lastPickupEnabled = true;
+
+    pm::ShortMidiQueue<256> midiInQueue;          // pisze wątek MIDI, czyta wątek wiadomości
+    juce::StringArray midiInLines;                // wątek wiadomości
 
     std::atomic<float>* pMode = nullptr;
     std::atomic<float>* pChannel = nullptr;
@@ -99,6 +122,7 @@ private:
     std::atomic<float>* pKeysMode = nullptr;
     std::atomic<float>* pKeysPad = nullptr;
     std::atomic<float>* pMultiOut = nullptr;
+    std::atomic<float>* pPickup = nullptr;
     std::array<std::atomic<float>*, pm::numGroups> pMute {}, pSolo {};
 
     std::atomic<double> hostBpm { 120.0 };

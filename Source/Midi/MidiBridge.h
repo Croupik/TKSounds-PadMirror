@@ -67,6 +67,16 @@ namespace pm
         using TestSink = std::function<void (const uint8_t* bytes, int size)>;
         void setTestSink (TestSink sink);
 
+        /** Komunikaty z urządzenia (wejście MIDI otwierane razem z wyjściem w trybie "port").
+            Wołane na wątku MIDI systemu - ustawić raz, przed pierwszym refresh(). */
+        using InputHandler = std::function<void (const uint8_t* bytes, int size)>;
+        void setInputHandler (InputHandler h) { inputHandler = std::move (h); }
+        bool isInputOpen() const noexcept { return inputOpen.load (std::memory_order_acquire); }
+        juce::String getInputMessage() const;
+
+        /** Zamyka wejście (wątek wiadomości) - właściciel handlera woła to w destruktorze, zanim zniszczy swoje dane. */
+        void stopInput() { closeInput(); }
+
         /** Rośnie przy każdym otwarciu portu - procesor wysyła wtedy ponownie stan FX X / Y. */
         uint32_t getConnectionGeneration() const noexcept { return connectionGeneration.load (std::memory_order_acquire); }
 
@@ -78,6 +88,26 @@ namespace pm
     private:
         bool openPort (const juce::MidiDeviceInfo& info);
         void closePort();
+        void updateInput (bool wanted, const juce::String& deviceName);
+        void closeInput();
+
+        struct InputCallback : juce::MidiInputCallback
+        {
+            explicit InputCallback (MidiBridge& b) : owner (b) {}
+            void handleIncomingMidiMessage (juce::MidiInput*, const juce::MidiMessage& m) override
+            {
+                if (owner.inputHandler != nullptr)
+                    owner.inputHandler (m.getRawData(), m.getRawDataSize());
+            }
+            MidiBridge& owner;
+        };
+
+        InputHandler inputHandler;
+        InputCallback inputCallback { *this };
+        std::unique_ptr<juce::MidiInput> input;
+        std::atomic<bool> inputOpen { false };
+        juce::String inputMessage, failedInputName;      // chronione infoLock
+        juce::String inputForDevice;                     // wątek wiadomości
 
         mutable juce::CriticalSection portLock;      // port: wątek wiadomości <-> wątek zegara (nigdy audio)
         std::unique_ptr<juce::MidiOutput> port;

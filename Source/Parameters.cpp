@@ -43,6 +43,7 @@ namespace pm::param
         }
 
         layout.add (std::make_unique<AudioParameterBool> (pid (multiOut), "multi-out", true));
+        layout.add (std::make_unique<AudioParameterBool> (pid (knobPickup), "knob pickup", true));
 
         return layout;
     }

@@ -57,7 +57,8 @@ private:
     std::vector<std::unique_ptr<ButtonAttachment>> buttonAttachments;
 
     juce::ToggleButton clockToggle { "clock" }, monitorToggle { "monitor device" }, multiOutToggle { "multi-out" },
-                       keysToggle { "keys mode" }, programToggle { "prog. change (exp.)" };
+                       keysToggle { "keys mode" }, programToggle { "prog. change (exp.)" },
+                       pickupToggle { "knob pickup" };
     juce::Slider delay, level;
     juce::Label delayLabel, levelLabel;
     std::unique_ptr<SliderAttachment> delayAttachment, levelAttachment;

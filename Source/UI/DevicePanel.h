@@ -16,6 +16,9 @@ namespace pm::ui
 
         void resized() override;
 
+        /** Podgląd MIDI z urządzenia (ostatnie komunikaty albo komunikat o wejściu). */
+        std::function<juce::String()> midiInText;
+
     private:
         void rebuildDevices();
         void setParam (const juce::String& id, float plainValue);
@@ -23,7 +26,7 @@ namespace pm::ui
         MidiBridge& bridge;
         juce::AudioProcessorValueTreeState& apvts;
 
-        juce::Label modeLabel, portLabel, channelLabel, status;
+        juce::Label modeLabel, portLabel, channelLabel, status, midiIn;
         juce::ComboBox mode, port, channel;
         juce::StringArray shownIds;
         juce::String shownSelection;

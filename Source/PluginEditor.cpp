@@ -36,6 +36,7 @@ MirrorPanel::MirrorPanel (PadMirrorProcessor& p)
     addAndMakeVisible (grid);
     addAndMakeVisible (inspector);
     addAndMakeVisible (devicePanel);
+    devicePanel.midiInText = [this] { return processor.getMidiInText(); };
 
     // --- FX X / Y: duże okrągłe pokrętła ----------------------------------------------------------
     for (auto* s : { &fxX, &fxY })
@@ -107,7 +108,10 @@ MirrorPanel::MirrorPanel (PadMirrorProcessor& p)
     keysToggle.setTooltip (juce::String::fromUTF8 ("lustro gra wybrany pad chromatycznie (60 = oryginał)"));
     programToggle.setTooltip (juce::String::fromUTF8 ("eksperymentalne: przekazuj program change do urządzenia"));
 
-    for (auto* t : { &clockToggle, &monitorToggle, &multiOutToggle, &keysToggle, &programToggle })
+    pickupToggle.setTooltip (juce::String::fromUTF8 ("gałki x / y urządzenia przejmują parametr dopiero, gdy miną zapisaną wartość\n"
+                                                     "(do tego czasu plugin od razu przywraca w urządzeniu zapisaną wartość)"));
+
+    for (auto* t : { &clockToggle, &monitorToggle, &multiOutToggle, &keysToggle, &programToggle, &pickupToggle })
         addAndMakeVisible (*t);
 
     buttonAttachments.push_back (std::make_unique<ButtonAttachment> (apvts, clockOn, clockToggle));
@@ -115,6 +119,7 @@ MirrorPanel::MirrorPanel (PadMirrorProcessor& p)
     buttonAttachments.push_back (std::make_unique<ButtonAttachment> (apvts, multiOut, multiOutToggle));
     buttonAttachments.push_back (std::make_unique<ButtonAttachment> (apvts, keysMode, keysToggle));
     buttonAttachments.push_back (std::make_unique<ButtonAttachment> (apvts, programChange, programToggle));
+    buttonAttachments.push_back (std::make_unique<ButtonAttachment> (apvts, knobPickup, pickupToggle));
 
     keysToggle.onClick = [this]
     {
@@ -291,8 +296,19 @@ void MirrorPanel::timerCallback()
     for (auto& p : grid.getPads())
         p.advanceFlash (0.09f);
 
-    fxXLabel.setText ("x  " + juce::String ((int) fxX.getValue()).paddedLeft ('0', 3) + "  cc12", juce::dontSendNotification);
-    fxYLabel.setText ("y  " + juce::String ((int) fxY.getValue()).paddedLeft ('0', 3) + "  cc13", juce::dontSendNotification);
+    // Stan gałki urządzenia: "czeka" = gałka jest w innym miejscu niż zapisana wartość (pickup ją ignoruje),
+    // "gałka" = gałka przejęła parametr.
+    for (int k = 0; k < 2; ++k)
+    {
+        auto& label = k == 0 ? fxXLabel : fxYLabel;
+        const auto& slider = k == 0 ? fxX : fxY;
+        const int state = processor.getKnobState (k);
+        const auto suffix = state == 1 ? juce::String ("czeka") : state == 2 ? juce::String::fromUTF8 ("gałka")
+                                                                         : juce::String (k == 0 ? "cc12" : "cc13");
+        label.setText (juce::String (k == 0 ? "x  " : "y  ") + juce::String ((int) slider.getValue()).paddedLeft ('0', 3)
+                         + "  " + suffix, juce::dontSendNotification);
+        label.setColour (juce::Label::textColourId, state == 1 ? colours::orange : colours::inkSoft);
+    }
 
     if (tick % 3 == 0)
         updateDisplay();
@@ -398,14 +414,15 @@ void MirrorPanel::resized()
 
     grid.setBounds (344, 58, 328, 454);
 
-    devicePanel.setBounds (700, 70, 276, 110);
+    devicePanel.setBounds (700, 70, 276, 126);
     inspector.setBounds (700, 200, 276, 316);
 
     clockToggle.setBounds (24, 536, 90, 26);
     multiOutToggle.setBounds (124, 536, 110, 26);
     monitorToggle.setBounds (244, 536, 160, 26);
     keysToggle.setBounds (414, 536, 120, 26);
-    programToggle.setBounds (544, 536, 200, 26);
+    programToggle.setBounds (544, 536, 190, 26);
+    pickupToggle.setBounds (744, 536, 140, 26);
 
     delayLabel.setBounds (24, 580, 100, 28);
     delay.setBounds (124, 580, 330, 28);

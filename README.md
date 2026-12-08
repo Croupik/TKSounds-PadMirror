@@ -117,6 +117,26 @@ z obu źródeł i przesuwaj suwak, aż transjenty się pokryją (opóźnienie je
 **monitor device** wycisza lustro (zostaje tylko sterowanie) – przydatne do porównania z oryginałem.
 **m / s** pod grupami to mute / solo grup w lustrze.
 
+### Gałki FX X / Y urządzenia (przywracanie i przejęcie)
+
+Gałki urządzenia nie mają silnika, więc po zmianie FX X / Y z DAW-a ich fizyczne położenie nie zgadza się
+z zapisaną wartością. Plugin robi dwie rzeczy (tylko tryb **port**):
+
+- **przy każdym Play** (i po podłączeniu urządzenia) wysyła zapisane FX X / Y (CC 12 / 13), więc utwór zawsze
+  startuje z tymi samymi wartościami, nawet gdy ktoś przekręcił gałkę;
+- **knob pickup** (pasek na dole, domyślnie włączony): plugin otwiera też wejście MIDI urządzenia. Ruch gałki,
+  która jest daleko od zapisanej wartości, jest ignorowany – plugin od razu odsyła do urządzenia zapisaną wartość
+  (pod pokrętłem pojawia się pomarańczowe **czeka**). Gdy gałka przejdzie przez zapisaną wartość, przejmuje
+  parametr (**gałka**): od tej chwili jej ruch zmienia FX X / Y w pluginie (z gestem – FL nagra to jako
+  automatykę). Zmiana z automatyki albo z okna pluginu znowu „odczepia” gałkę.
+  Wyłączony pickup: gałka zawsze od razu steruje parametrem.
+
+Pickup działa tylko, jeśli urządzenie wysyła CC z gałek X / Y. Sprawdź to w panelu **device**: linia
+`in:` pokazuje ostatnie komunikaty z urządzenia (np. `cc12=087 ch01`). Jeśli przy kręceniu gałką nic się nie
+pojawia, urządzenie nie wysyła tych CC (sprawdź ustawienia MIDI out w urządzeniu) – wtedy zostaje samo
+przywracanie przy Play. Jeśli wejście urządzenia jest zajęte przez DAW, panel pokaże komunikat: wyłącz wejście
+urządzenia w ustawieniach MIDI DAW-a (wyjście może zostać używane przez plugin w trybie port).
+
 ## Ustawienia urządzenia
 
 Według oficjalnego przewodnika (sekcja SYSTEM): ustawienia systemowe otwiera **SHIFT + ERASE**, a parametry
@@ -152,7 +172,7 @@ Od firmware 2.5 urządzenie działa jako zgodny z klasą interfejs USB audio (st
 ```
 Source/
   Core/          czysta logika (testowana): PadMap, OutputRouting, ClockMath (harmonogram zegara),
-                 ShortMidiQueue (kolejka bez blokad), TransportSnapshot (seqlock)
+                 ShortMidiQueue (kolejka bez blokad), TransportSnapshot (seqlock), KnobPickup (przejęcie gałek)
   Midi/          MidiBridge (port, wykrywanie, komunikaty), ClockSender (wątek zegara), PreciseTime
   Sampler/       SampleData (dekodowanie, wersje "charakteru"), SampleLibrary (ładowanie w tle, wymiana
                  między wątkami, stan), MirrorSampler (silnik głosów, routing, opóźnienie)
