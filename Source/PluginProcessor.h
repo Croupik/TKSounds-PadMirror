@@ -6,12 +6,11 @@
 #include "Core/PadMap.h"
 #include "Core/OutputRouting.h"
 #include "Core/TransportSnapshot.h"
-#include "Core/KnobPickup.h"
 #include "Midi/MidiBridge.h"
 #include "Midi/ClockSender.h"
 #include "Sampler/SampleLibrary.h"
 #include "Sampler/MirrorSampler.h"
-#include "Device/IDeviceSampleUploader.h"
+#include "Device/DeviceLink.h"
 
 class PadMirrorProcessor : public juce::AudioProcessor,
                            private juce::Timer
@@ -49,7 +48,10 @@ public:
     pm::MidiBridge& getBridge() noexcept               { return bridge; }
     const pm::ClockSender& getClock() const noexcept   { return clock; }
     pm::SampleLibrary& getLibrary() noexcept           { return library; }
-    pm::IDeviceSampleUploader& getUploader() noexcept  { return *uploader; }
+    pm::DeviceLink& getUploader() noexcept         { return uploader; }
+
+    /** Wgrywa sampel pada do urządzenia (eksperymentalne) - wątek wiadomości. False = pad bez pliku. */
+    bool uploadPadToDevice (int pad);
 
     /** Które busy wyjściowe host faktycznie włączył (dla UI). */
     pm::BusMask getEnabledBuses() const;
@@ -71,9 +73,6 @@ public:
     /** Ostatnie komunikaty z urządzenia (MIDI in) jako tekst do podglądu - tylko wątek wiadomości. */
     juce::String getMidiInText();
 
-    /** Stan gałki X (0) / Y (1) urządzenia: 0 = nie ruszana, 1 = czeka na przejęcie, 2 = steruje. */
-    int getKnobState (int knob) const noexcept { return knobState[(size_t) (knob & 1)].load (std::memory_order_relaxed); }
-
 private:
     static BusesProperties createBuses();
     void timerCallback() override;
@@ -85,7 +84,6 @@ private:
 
     // --- MIDI z urządzenia (wątek MIDI systemu) ------------------------------------------------------
     void handleDeviceInput (const uint8_t* bytes, int size);
-    void applyKnobs();   // wątek wiadomości (timer)
 
     pm::MidiBridge bridge;
     pm::TransportSnapshot transport;
@@ -93,23 +91,13 @@ private:
 
     pm::SampleLibrary library;
     pm::MirrorSampler sampler { library };
-    std::unique_ptr<pm::IDeviceSampleUploader> uploader;
+    pm::DeviceLink uploader;
 
     juce::MidiBuffer outMidi, injectedMidi;
     pm::ShortMidiQueue<256> uiNotes;
     std::array<bool, 128> heldNotes {};
-    int lastMode = -1, lastChannel = -1, lastFxX = -1, lastFxY = -1;
-    uint32_t lastConnectionGeneration = 0;
+    int lastMode = -1, lastChannel = -1;
     bool hostClockPlaying = false;
-    bool lastPlaying = false;
-
-    // Gałki X / Y urządzenia: przejęcie (chronione pickupLock), wartość czekająca na timer, stan dla UI.
-    juce::SpinLock pickupLock;
-    std::array<pm::KnobPickup, 2> pickups;
-    std::array<std::atomic<int>, 2> pendingKnob { { -1, -1 } };
-    std::array<std::atomic<int>, 2> knobState { { 0, 0 } };
-    uint32_t pickupGeneration = 0;
-    bool lastPickupEnabled = true;
 
     pm::ShortMidiQueue<256> midiInQueue;          // pisze wątek MIDI, czyta wątek wiadomości
     pm::ShortMidiQueue<1024> deviceNotes;         // nuty z urządzenia: pisze wątek MIDI, czyta wątek audio
@@ -125,16 +113,17 @@ private:
     std::atomic<float>* pMode = nullptr;
     std::atomic<float>* pChannel = nullptr;
     std::atomic<float>* pClockOn = nullptr;
-    std::atomic<float>* pFxX = nullptr;
-    std::atomic<float>* pFxY = nullptr;
-    std::atomic<float>* pProgramChange = nullptr;
     std::atomic<float>* pDelay = nullptr;
     std::atomic<float>* pMonitor = nullptr;
     std::atomic<float>* pLevel = nullptr;
-    std::atomic<float>* pKeysMode = nullptr;
-    std::atomic<float>* pKeysPad = nullptr;
     std::atomic<float>* pMultiOut = nullptr;
-    std::atomic<float>* pPickup = nullptr;
+    std::atomic<float>* pSync = nullptr;
+    std::atomic<float>* pAutoSend = nullptr;
+
+    // auto send: ostatnio widziana ścieżka pliku każdego pada (wątek wiadomości)
+    std::array<juce::String, pm::numPads> autoSendPaths;
+    bool autoSendReady = false;
+    void checkAutoSend();
     std::array<std::atomic<float>*, pm::numGroups> pMute {}, pSolo {};
 
     std::atomic<double> hostBpm { 120.0 };

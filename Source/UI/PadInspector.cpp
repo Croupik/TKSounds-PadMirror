@@ -14,7 +14,7 @@ namespace pm::ui
         }
     }
 
-    PadInspector::PadInspector (SampleLibrary& lib, IDeviceSampleUploader& up) : library (lib), uploader (up)
+    PadInspector::PadInspector (SampleLibrary& lib, DeviceLink& up) : library (lib), uploader (up)
     {
         title.setFont (mono (15.0f, true));
         title.setColour (juce::Label::textColourId, colours::ink);
@@ -38,9 +38,8 @@ namespace pm::ui
         styleLabel (modeLabel, "play");
         styleLabel (outLabel, "out");
         styleLabel (charLabel, "character");
-        styleLabel (slotLabel, "device slot");
 
-        for (auto* l : { &gainLabel, &panLabel, &pitchLabel, &modeLabel, &outLabel, &charLabel, &slotLabel })
+        for (auto* l : { &gainLabel, &panLabel, &pitchLabel, &modeLabel, &outLabel, &charLabel })
             addAndMakeVisible (*l);
 
         setupSlider (gain, -48.0, 12.0, 0.1, false);
@@ -76,18 +75,6 @@ namespace pm::ui
             output.addItem ("out " + juce::String (i), i + 1);
         output.onChange = [this] { library.settings (pad).output = output.getSelectedId() - 1; refresh(); };
 
-        patternChannel.addItem ("ch --", 1);
-        for (int ch = 2; ch <= 16; ++ch)
-            patternChannel.addItem ("ch " + juce::String (ch).paddedLeft ('0', 2), ch);
-        patternChannel.setTooltip (juce::String::fromUTF8 ("pattern urządzenia: kanał midi tego pada (urządzenie: shift + sound, strona midi, gałka x).\n"
-                                                          "urządzenie wysyła kroki patternu jako nutę 60 na kanale pada - plugin rozpoznaje pad po kanale.\n"
-                                                          "ustaw każdemu padowi z patternu inny kanał 2-16 (1 zostaje dla padów granych na żywo)."));
-        patternChannel.onChange = [this]
-        {
-            const int id = patternChannel.getSelectedId();
-            library.settings (pad).patternChannel = id >= 2 ? id : 0;
-        };
-        addAndMakeVisible (patternChannel);
         outHint.setFont (mono (11.0f));
         outHint.setColour (juce::Label::textColourId, colours::orange);
         addAndMakeVisible (outHint);
@@ -103,20 +90,19 @@ namespace pm::ui
         }
         character[0].setTooltip (juce::String::fromUTF8 ("charakter urządzenia: przeliczenie sampla do natywnej częstotliwości"));
 
-        setupSlider (slot, 0.0, 999.0, 1.0, false);
-        slot.setSliderStyle (juce::Slider::IncDecButtons);
-        slot.setIncDecButtonsMode (juce::Slider::incDecButtonsDraggable_Vertical);
-        slot.setTextBoxStyle (juce::Slider::TextBoxLeft, false, 60, 22);
-        slot.textFromValueFunction = [] (double v) { return v < 0.5 ? juce::String ("--") : juce::String ((int) v).paddedLeft ('0', 3); };
-        slot.valueFromTextFunction = [] (const juce::String& t) { return (double) juce::jlimit (0, 999, t.getIntValue()); };
-        slot.setTooltip (juce::String::fromUTF8 ("slot dźwięku w urządzeniu (1-999) - pod przyszły upload sampli"));
-        slot.onValueChange = [this] { library.settings (pad).deviceSlot = (int) slot.getValue(); };
-
-        uploadButton.setEnabled (uploader.isAvailable());
-        uploadButton.setTooltip (uploader.getDescription());
+        styleLabel (deviceLabel, "device");
+        addAndMakeVisible (deviceLabel);
+        uploadButton.setTooltip (juce::String::fromUTF8 ("eksperymentalne: wgrywa sampel pada do wolnego slotu urządzenia (mono 46 875 hz)\n"
+                                                         "i przypisuje go do tego samego pada w aktywnym projekcie urządzenia.\n"
+                                                         "zamknij wtedy narzędzie do sampli w przeglądarce. ok. 3 s wysyłania na 1 s dźwięku."));
+        uploadButton.onClick = [this] { if (onUploadRequest) onUploadRequest (pad); };
         addAndMakeVisible (uploadButton);
+        uploadStatus.setFont (mono (10.5f));
+        uploadStatus.setMinimumHorizontalScale (0.6f);
+        uploadStatus.setJustificationType (juce::Justification::topLeft);
+        addAndMakeVisible (uploadStatus);
 
-        for (auto* s : { &pan, &pitch, &slot })
+        for (auto* s : { &pan, &pitch })
             s->updateText();
 
         setPad (0);
@@ -177,13 +163,12 @@ namespace pm::ui
                                   ? colours::orange : colours::ink);
         sampleName.setTooltip (info.path);
         clearButton.setEnabled (info.state != SampleLibrary::PadState::empty);
+        refreshUpload();
 
         gain.setValue (s.gainDb.load(), juce::dontSendNotification);
         pan.setValue (s.pan.load(), juce::dontSendNotification);
         pitch.setValue (s.pitch.load(), juce::dontSendNotification);
-        slot.setValue (s.deviceSlot.load(), juce::dontSendNotification);
         output.setSelectedId (s.output.load() + 1, juce::dontSendNotification);
-        patternChannel.setSelectedId (s.patternChannel.load() >= 2 ? s.patternChannel.load() : 1, juce::dontSendNotification);
 
         const int assigned = s.output.load();
         const int actual = effectiveBus != nullptr ? effectiveBus (assigned) : assigned;
@@ -198,12 +183,41 @@ namespace pm::ui
             character[(size_t) i].setToggleState (s.character.load() == i, juce::dontSendNotification);
     }
 
+    void PadInspector::refreshUpload()
+    {
+        const auto st = uploader.getStatus();
+        const auto info = library.getPadInfo (pad);
+        const bool hasFile = info.state == SampleLibrary::PadState::loaded;
+        const bool thisPadBusy = st.busy && st.pad == pad;
+
+        uploadButton.setEnabled (hasFile && ! thisPadBusy);
+
+        juce::String text;
+        bool error = false;
+        if (thisPadBusy && st.progress > 0.0f)
+            text = juce::String::fromUTF8 ("wysyłanie ") + juce::String (juce::roundToInt (st.progress * 100.0f)) + " %";
+        else if (st.lastPad == pad && st.text.isNotEmpty())
+        {
+            text = st.text;
+            error = st.error;
+        }
+        else if (const int slot = library.settings (pad).deviceSlot.load(); slot > 0)
+            text = juce::String::fromUTF8 ("w urządzeniu: slot ") + juce::String (slot);
+
+        if (st.queued > 0)
+            text << "  (+" << st.queued << ")";
+
+        uploadStatus.setText (text, juce::dontSendNotification);
+        uploadStatus.setColour (juce::Label::textColourId, error ? colours::orange : colours::inkSoft);
+        uploadStatus.setTooltip (text);
+    }
+
     void PadInspector::paint (juce::Graphics& g)
     {
         // cienkie linie podziału jak nadruk na obudowie
         g.setColour (colours::bodyDark);
         g.fillRect (0, 0, getWidth(), 1);
-        g.fillRect (0, uploadButton.getY() - 10, getWidth(), 1);
+        g.fillRect (0, uploadButton.getY() - 8, getWidth(), 1);
     }
 
     void PadInspector::resized()
@@ -217,7 +231,7 @@ namespace pm::ui
         loadButton.setBounds (buttons.removeFromLeft (80));
         buttons.removeFromLeft (6);
         clearButton.setBounds (buttons.removeFromLeft (64));
-        r.removeFromTop (10);
+        r.removeFromTop (6);
 
         auto row = [&r] (juce::Label& label, int h = 26)
         {
@@ -237,10 +251,8 @@ namespace pm::ui
         gate.setBounds (mode);
 
         auto outRow = row (outLabel, 24);
-        output.setBounds (outRow.removeFromLeft (86));
-        outRow.removeFromLeft (4);
-        patternChannel.setBounds (outRow.removeFromLeft (66));
-        outRow.removeFromLeft (4);
+        output.setBounds (outRow.removeFromLeft (100));
+        outRow.removeFromLeft (6);
         outHint.setBounds (outRow);
 
         auto chars = row (charLabel, 24);
@@ -251,10 +263,8 @@ namespace pm::ui
             chars.removeFromLeft (3);
         }
 
-        r.removeFromTop (12);
-        auto slotRow = row (slotLabel, 26);
-        slot.setBounds (slotRow.removeFromLeft (110));
-        slotRow.removeFromLeft (8);
-        uploadButton.setBounds (slotRow.removeFromLeft (76));
+        auto dev = row (deviceLabel, 24);
+        uploadButton.setBounds (dev.removeFromLeft (130));
+        uploadStatus.setBounds (r.removeFromTop (22).withTrimmedLeft (70));
     }
 }

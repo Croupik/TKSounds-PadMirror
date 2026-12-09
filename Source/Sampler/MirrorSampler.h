@@ -20,8 +20,6 @@ namespace pm
             GroupMuteState mutes;
             float levelGain = 1.0f;
             int delaySamples = 0;       // kompensacja opóźnienia lustra względem urządzenia
-            bool keysMode = false;      // tryb keys: jeden pad jako chromatyczna klawiatura
-            int keysPad = 0;
         };
 
         /** Wskaźniki kanałów wyjściowych: [bus * 2 + 0/1], nullptr = bus nieaktywny. */

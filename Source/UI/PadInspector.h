@@ -2,16 +2,22 @@
 
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "Sampler/SampleLibrary.h"
-#include "Device/IDeviceSampleUploader.h"
+#include "Device/DeviceLink.h"
 
 namespace pm::ui
 {
     /** Ustawienia wybranego pada: sampel, gain, pan, pitch, one-shot / gate, wyjście, charakter urządzenia,
-        slot w urządzeniu (etap 2 - upload jeszcze nieaktywny). */
+        wgranie sampla do urządzenia (eksperymentalne). */
     class PadInspector : public juce::Component
     {
     public:
-        PadInspector (SampleLibrary& library, IDeviceSampleUploader& uploader);
+        PadInspector (SampleLibrary& library, DeviceLink& uploader);
+
+        /** Kliknięcie "send to ep-133" (procesor kolejkuje upload). */
+        std::function<void (int pad)> onUploadRequest;
+
+        /** Stan uploadu (wołane z timera okna). */
+        void refreshUpload();
 
         std::function<void (int pad)> onLoadRequest;
 
@@ -33,16 +39,16 @@ namespace pm::ui
         void setGate (bool gate);
 
         SampleLibrary& library;
-        IDeviceSampleUploader& uploader;
+        DeviceLink& uploader;
         int pad = 0;
 
         juce::Label title, sampleName;
         juce::TextButton loadButton { "load" }, clearButton { "clear" };
-        juce::Slider gain, pan, pitch, slot;
-        juce::Label outHint, gainLabel, panLabel, pitchLabel, slotLabel, modeLabel, outLabel, charLabel;
+        juce::Slider gain, pan, pitch;
+        juce::Label outHint, gainLabel, panLabel, pitchLabel, modeLabel, deviceLabel, uploadStatus, outLabel, charLabel;
         juce::TextButton oneShot { "one-shot" }, gate { "gate" };
-        juce::ComboBox output, patternChannel;
+        juce::ComboBox output;
         std::array<juce::TextButton, 4> character;
-        juce::TextButton uploadButton { "upload" };
+        juce::TextButton uploadButton { "send to ep-133" };
     };
 }

@@ -129,15 +129,6 @@ namespace pm
             return;
         }
 
-        if (params.keysMode)
-        {
-            // Tryb keys: wybrany pad grany chromatycznie (60 = oryginalna wysokość), polifonicznie.
-            const int keysPad = juce::jlimit (0, numPads - 1, params.keysPad);
-            startVoice (keysPad, e.note, e.velocity / 127.0f, (float) (e.note - 60), enabledBuses,
-                        isGroupAudible (params.mutes, groupOfPad (keysPad)));
-            return;
-        }
-
         const int pad = padForNote (e.note);
         if (pad < 0)
             return;

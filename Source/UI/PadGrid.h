@@ -22,7 +22,7 @@ namespace pm::ui
         void setPad (int newPad);
         int getPad() const noexcept { return pad; }
 
-        void setContent (Content c, const juce::String& sampleName, int outputBus, int deviceSlot, bool keysPad);
+        void setContent (Content c, const juce::String& sampleName, int outputBus);
         void setSelected (bool shouldBeSelected);
         void trigger();                    // błysk
         bool advanceFlash (float amount);  // zwraca true, jeśli trzeba przerysować
@@ -41,8 +41,8 @@ namespace pm::ui
         int pad = 0;
         Content content = Content::empty;
         juce::String name;
-        int bus = 0, slot = 0;
-        bool keys = false, selected = false, dragOver = false, pressed = false;
+        int bus = 0;
+        bool selected = false, dragOver = false, pressed = false;
         float flash = 0.0f;
     };
 

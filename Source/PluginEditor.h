@@ -40,6 +40,8 @@ private:
     void updateDisplay();
     void chooseFile (int pad);
     void showPadMenu (int pad);
+    void syncKnobs();
+    void updateKnobLabels();
 
     PadMirrorProcessor& processor;
     pm::SampleLibrary& library;
@@ -49,17 +51,17 @@ private:
     pm::ui::PadInspector inspector;
     pm::ui::DevicePanel devicePanel;
 
-    juce::Slider fxX, fxY;
+    juce::Slider fxX, fxY;              // gain / pitch wybranego pada (nie są parametrami hosta)
     juce::Label fxXLabel, fxYLabel;
-    std::unique_ptr<SliderAttachment> fxXAttachment, fxYAttachment;
 
     std::array<juce::TextButton, pm::numGroups> groupButtons;
     std::array<juce::TextButton, pm::numGroups> muteButtons, soloButtons;
     std::vector<std::unique_ptr<ButtonAttachment>> buttonAttachments;
 
     juce::ToggleButton clockToggle { "clock" }, monitorToggle { "monitor device" }, multiOutToggle { "multi-out" },
-                       keysToggle { "keys mode" }, programToggle { "prog. change (exp.)" },
-                       pickupToggle { "knob pickup" };
+                       syncToggle { "sync from ep-133" },
+                       autoSendToggle { "auto send" };
+    juce::Label syncStatus;
     juce::Slider delay, level;
     juce::Label delayLabel, levelLabel;
     std::unique_ptr<SliderAttachment> delayAttachment, levelAttachment;

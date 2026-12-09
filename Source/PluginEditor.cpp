@@ -38,7 +38,7 @@ MirrorPanel::MirrorPanel (PadMirrorProcessor& p)
     addAndMakeVisible (devicePanel);
     devicePanel.midiInText = [this] { return processor.getMidiInText(); };
 
-    // --- FX X / Y: duże okrągłe pokrętła ----------------------------------------------------------
+    // --- duże pokrętła: gain i pitch wybranego pada ------------------------------------------------
     for (auto* s : { &fxX, &fxY })
     {
         s->setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
@@ -48,15 +48,20 @@ MirrorPanel::MirrorPanel (PadMirrorProcessor& p)
         s->setMouseDragSensitivity (220);
         addAndMakeVisible (*s);
     }
-    fxXAttachment = std::make_unique<SliderAttachment> (apvts, pm::param::fxX, fxX);
-    fxYAttachment = std::make_unique<SliderAttachment> (apvts, pm::param::fxY, fxY);
-    fxX.setTooltip ("fx x - cc 12");
-    fxY.setTooltip ("fx y - cc 13");
+    fxX.setRange (-48.0, 12.0, 0.1);
+    fxX.setSkewFactorFromMidPoint (-6.0);
+    fxX.setDoubleClickReturnValue (true, 0.0);
+    fxY.setRange (-24.0, 24.0, 1.0);
+    fxY.getProperties().set ("bipolar", true);
+    fxY.setDoubleClickReturnValue (true, 0.0);
+    fxX.setTooltip (juce::String::fromUTF8 ("gain wybranego pada (dwuklik = 0 db)"));
+    fxY.setTooltip (juce::String::fromUTF8 ("pitch wybranego pada w półtonach (dwuklik = 0)"));
+    fxX.onValueChange = [this] { library.settings (selectedPad).gainDb = (float) fxX.getValue(); inspector.refresh(); updateKnobLabels(); };
+    fxY.onValueChange = [this] { library.settings (selectedPad).pitch = (float) fxY.getValue(); inspector.refresh(); updateKnobLabels(); };
     printLabel (fxXLabel, {}, juce::Justification::centred);
     printLabel (fxYLabel, {}, juce::Justification::centred);
     addAndMakeVisible (fxXLabel);
     addAndMakeVisible (fxYLabel);
-
     // --- grupy -----------------------------------------------------------------------------------
     for (int g = 0; g < pm::numGroups; ++g)
     {
@@ -95,6 +100,7 @@ MirrorPanel::MirrorPanel (PadMirrorProcessor& p)
     }
 
     inspector.onLoadRequest = [this] (int pad) { chooseFile (pad); };
+    inspector.onUploadRequest = [this] (int pad) { processor.uploadPadToDevice (pad); inspector.refreshUpload(); };
     inspector.effectiveBus = [this] (int assigned)
     {
         const bool multi = processor.apvts.getRawParameterValue (pm::param::multiOut)->load() > 0.5f;
@@ -105,30 +111,22 @@ MirrorPanel::MirrorPanel (PadMirrorProcessor& p)
     clockToggle.setTooltip (juce::String::fromUTF8 ("midi clock 24 ppqn + start/stop wg transportu DAW-a (tryb port)"));
     monitorToggle.setTooltip (juce::String::fromUTF8 ("wycisza lustro - zostaje samo sterowanie urządzeniem"));
     multiOutToggle.setTooltip (juce::String::fromUTF8 ("wyłączone: wszystkie pady na main"));
-    keysToggle.setTooltip (juce::String::fromUTF8 ("lustro gra wybrany pad chromatycznie (60 = oryginał)"));
-    programToggle.setTooltip (juce::String::fromUTF8 ("eksperymentalne: przekazuj program change do urządzenia"));
-
-    pickupToggle.setTooltip (juce::String::fromUTF8 ("gałki x / y urządzenia przejmują parametr dopiero, gdy miną zapisaną wartość\n"
-                                                     "(do tego czasu plugin od razu przywraca w urządzeniu zapisaną wartość)"));
-
-    for (auto* t : { &clockToggle, &monitorToggle, &multiOutToggle, &keysToggle, &programToggle, &pickupToggle })
+    syncToggle.setTooltip (juce::String::fromUTF8 ("eksperymentalne: co 2 s plugin czyta pady aktywnego projektu urządzenia (sysex).\n"
+                                                   "dźwięk przypisany na urządzeniu pojawia się w lustrze razem z gain / pitch / pan / gate\n"
+                                                   "i przycięciem start / end. wyłącz, gdy używasz narzędzia do sampli w przeglądarce."));
+    autoSendToggle.setTooltip (juce::String::fromUTF8 ("eksperymentalne: plik wczytany na pad (przeciągnięcie, load) od razu idzie"
+                                                       " do urządzenia na ten sam pad - bez klikania send to ep-133."));
+    for (auto* t : { &clockToggle, &monitorToggle, &multiOutToggle, &syncToggle, &autoSendToggle })
         addAndMakeVisible (*t);
+    printLabel (syncStatus, {});
+    syncStatus.setMinimumHorizontalScale (0.7f);
+    addAndMakeVisible (syncStatus);
+    buttonAttachments.push_back (std::make_unique<ButtonAttachment> (apvts, deviceSync, syncToggle));
+    buttonAttachments.push_back (std::make_unique<ButtonAttachment> (apvts, autoSend, autoSendToggle));
 
     buttonAttachments.push_back (std::make_unique<ButtonAttachment> (apvts, clockOn, clockToggle));
     buttonAttachments.push_back (std::make_unique<ButtonAttachment> (apvts, monitorDevice, monitorToggle));
     buttonAttachments.push_back (std::make_unique<ButtonAttachment> (apvts, multiOut, multiOutToggle));
-    buttonAttachments.push_back (std::make_unique<ButtonAttachment> (apvts, keysMode, keysToggle));
-    buttonAttachments.push_back (std::make_unique<ButtonAttachment> (apvts, programChange, programToggle));
-    buttonAttachments.push_back (std::make_unique<ButtonAttachment> (apvts, knobPickup, pickupToggle));
-
-    keysToggle.onClick = [this]
-    {
-        if (keysToggle.getToggleState())
-            if (auto* kp = processor.apvts.getParameter (pm::param::keysPad))
-                kp->setValueNotifyingHost (kp->convertTo0to1 ((float) selectedPad));
-        updatePads();
-    };
-
     for (auto* s : { &delay, &level })
     {
         styleSliderText (*s);
@@ -201,6 +199,7 @@ void MirrorPanel::selectPad (int pad)
     selectedPad = juce::jlimit (0, pm::numPads - 1, pad);
     processor.apvts.state.setProperty (uiPadProp, selectedPad, nullptr);
     inspector.setPad (selectedPad);
+    syncKnobs();
 
     for (auto& p : grid.getPads())
         p.setSelected (p.getPad() == selectedPad);
@@ -210,8 +209,6 @@ void MirrorPanel::selectPad (int pad)
 
 void MirrorPanel::updatePads()
 {
-    const bool keys = processor.apvts.getRawParameterValue (pm::param::keysMode)->load() > 0.5f;
-    const int keysPad = juce::roundToInt (processor.apvts.getRawParameterValue (pm::param::keysPad)->load());
     const bool multi = processor.apvts.getRawParameterValue (pm::param::multiOut)->load() > 0.5f;
     const auto enabled = processor.getEnabledBuses();
 
@@ -233,7 +230,7 @@ void MirrorPanel::updatePads()
 
         // pokazujemy wyjście, na które pad faktycznie trafi (fallback na main, gdy DAW wyłączył bus)
         const int bus = multi ? pm::resolveOutputBus (s.output.load(), enabled) : pm::mainBus;
-        p.setContent (c, info.name, bus, s.deviceSlot.load(), keys && keysPad == pad);
+        p.setContent (c, info.name, bus);
         p.setSelected (pad == selectedPad);
     }
 }
@@ -318,22 +315,15 @@ void MirrorPanel::timerCallback()
     for (auto& p : grid.getPads())
         p.advanceFlash (0.09f);
 
-    // Stan gałki urządzenia: "czeka" = gałka jest w innym miejscu niż zapisana wartość (pickup ją ignoruje),
-    // "gałka" = gałka przejęła parametr.
-    for (int k = 0; k < 2; ++k)
-    {
-        auto& label = k == 0 ? fxXLabel : fxYLabel;
-        const auto& slider = k == 0 ? fxX : fxY;
-        const int state = processor.getKnobState (k);
-        const auto suffix = state == 1 ? juce::String ("czeka") : state == 2 ? juce::String::fromUTF8 ("gałka")
-                                                                         : juce::String (k == 0 ? "cc12" : "cc13");
-        label.setText (juce::String (k == 0 ? "x  " : "y  ") + juce::String ((int) slider.getValue()).paddedLeft ('0', 3)
-                         + "  " + suffix, juce::dontSendNotification);
-        label.setColour (juce::Label::textColourId, state == 1 ? colours::orange : colours::inkSoft);
-    }
-
     if (tick % 3 == 0)
+    {
+        syncKnobs();    // zmiany z inspektora pada
+        inspector.refreshUpload();
+        const auto st = processor.getUploader().getStatus();
+        syncStatus.setText (syncToggle.getToggleState() ? st.syncText : juce::String(), juce::dontSendNotification);
+        syncStatus.setColour (juce::Label::textColourId, st.syncError ? colours::orange : colours::inkSoft);
         updateDisplay();
+    }
 
     if (tick % 10 == 0)
         devicePanel.update();
@@ -343,6 +333,24 @@ void MirrorPanel::timerCallback()
         updatePads();
         inspector.refresh();
     }
+}
+
+void MirrorPanel::syncKnobs()
+{
+    const auto& s = library.settings (selectedPad);
+    if (! fxX.isMouseButtonDown())
+        fxX.setValue (s.gainDb.load(), juce::dontSendNotification);
+    if (! fxY.isMouseButtonDown())
+        fxY.setValue (s.pitch.load(), juce::dontSendNotification);
+    updateKnobLabels();
+}
+
+void MirrorPanel::updateKnobLabels()
+{
+    const double gain = fxX.getValue(), pitch = fxY.getValue();
+    fxXLabel.setText ("gain  " + juce::String (gain > 0.0 ? "+" : "") + juce::String (gain, 1) + " db", juce::dontSendNotification);
+    const int st = juce::roundToInt (pitch);
+    fxYLabel.setText ("pitch  " + juce::String (st > 0 ? "+" : "") + juce::String (st) + " st", juce::dontSendNotification);
 }
 
 void MirrorPanel::chooseFile (int pad)
@@ -364,9 +372,11 @@ void MirrorPanel::showPadMenu (int pad)
 {
     juce::PopupMenu m;
     m.addItem (1, "load sample...");
+    const bool loaded = library.getPadInfo (pad).state == pm::SampleLibrary::PadState::loaded;
     m.addItem (2, "clear", library.getPadInfo (pad).state != pm::SampleLibrary::PadState::empty);
     m.addSeparator();
-    m.addItem (3, "use as keys pad");
+    m.addItem (3, "send to ep-133 (exp.)", loaded);
+    m.addItem (4, "send all loaded pads to ep-133 (exp.)");
 
     m.showMenuAsync (juce::PopupMenu::Options(), [this, pad] (int result)
     {
@@ -375,13 +385,10 @@ void MirrorPanel::showPadMenu (int pad)
         else if (result == 2)
             library.clearPad (pad);
         else if (result == 3)
-        {
-            if (auto* kp = processor.apvts.getParameter (pm::param::keysPad))
-                kp->setValueNotifyingHost (kp->convertTo0to1 ((float) pad));
-            if (auto* km = processor.apvts.getParameter (pm::param::keysMode))
-                km->setValueNotifyingHost (1.0f);
-            updatePads();
-        }
+            processor.uploadPadToDevice (pad);
+        else if (result == 4)
+            for (int p = 0; p < pm::numPads; ++p)
+                processor.uploadPadToDevice (p);
     });
 }
 
@@ -408,7 +415,7 @@ void MirrorPanel::paint (juce::Graphics& g)
     // drobne nadruki sekcji
     g.setColour (inkSoft);
     g.setFont (mono (11.0f));
-    g.drawText ("fx", 24, 192, 100, 14, juce::Justification::centredLeft);
+    g.drawText ("pad gain / pitch", 24, 192, 200, 14, juce::Justification::centredLeft);
     g.drawText ("group", 24, 396, 100, 14, juce::Justification::centredLeft);
     g.drawText ("mute / solo", 24, 452, 160, 14, juce::Justification::centredLeft);
     g.drawText ("device", 700, 52, 100, 14, juce::Justification::centredLeft);
@@ -439,14 +446,14 @@ void MirrorPanel::resized()
     grid.setBounds (344, 58, 328, 454);
 
     devicePanel.setBounds (700, 70, 276, 114);
-    inspector.setBounds (700, 200, 276, 316);
+    inspector.setBounds (700, 196, 276, 324);
 
     clockToggle.setBounds (24, 536, 90, 26);
     multiOutToggle.setBounds (124, 536, 110, 26);
     monitorToggle.setBounds (244, 536, 160, 26);
-    keysToggle.setBounds (414, 536, 120, 26);
-    programToggle.setBounds (544, 536, 190, 26);
-    pickupToggle.setBounds (744, 536, 140, 26);
+    syncToggle.setBounds (414, 536, 160, 26);
+    autoSendToggle.setBounds (580, 536, 110, 26);
+    syncStatus.setBounds (696, 536, 280, 26);
 
     delayLabel.setBounds (24, 580, 100, 28);
     delay.setBounds (124, 580, 330, 28);

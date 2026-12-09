@@ -112,12 +112,14 @@ target_link_libraries(PadMirrorTests
 
 # --- Sprawdzenie na sprzęcie (Tools/Probe): MIDI do / z urządzenia + pomiar jego USB audio --------------
 juce_add_console_app(PadMirrorProbe PRODUCT_NAME "PadMirrorProbe")
-target_sources(PadMirrorProbe PRIVATE Tools/Probe/ProbeMain.cpp Source/Midi/MidiBridge.cpp Source/Midi/PreciseTime.cpp)
+target_sources(PadMirrorProbe PRIVATE Tools/Probe/ProbeMain.cpp Source/Midi/MidiBridge.cpp Source/Midi/PreciseTime.cpp
+    Source/Core/EpSysex.cpp Source/Device/EpFileClient.cpp Source/Device/EpAudio.cpp Source/Device/DeviceLink.cpp)
 target_include_directories(PadMirrorProbe PRIVATE Source)
 target_compile_definitions(PadMirrorProbe PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
 target_link_libraries(PadMirrorProbe
     PRIVATE
         juce::juce_audio_devices
+        juce::juce_audio_formats
     PUBLIC
         juce::juce_recommended_config_flags)
 

@@ -30,25 +30,24 @@ namespace pm::ui
                   "nuty z toru pluginu (piano roll, klawiatura, kliknięcie pada w oknie) grają pady urządzenia.\n"
                   "a = 36-47, b = 48-59, c = 60-71, d = 72-83. pole ch = kanał, na którym słucha urządzenie (zwykle 01)." },
                 { "urządzenie -> plugin",
-                  "pady i nagrany pattern urządzenia grają lustro (pad miga, okno przechodzi na grupę granych padów).\n"
-                  "pattern: każdy krok to nuta 60 na kanale pada - daj padom kanały 2-16 w urządzeniu i ten sam ch przy out." },
-                { "lustro (sample)",
-                  "przeciągnij na pad ten sam plik wav, który masz w urządzeniu. plugin gra go w daw-ie co do próbki,\n"
-                  "na osobnych wyjściach (a -> out 1 ... d -> out 4). pusty pad = cisza w lustrze." },
-                { "fx x / y",
-                  "cc 12 / 13 = x / y efektu punch-in urządzenia (system 2.5+). słychać tylko, gdy efekt jest włączony.\n"
-                  "wysyłane przy zmianie i przy każdym play." },
-                { "knob pickup / midi in",
-                  "jeśli urządzenie wysyła cc 12 / 13, gałka przejmuje parametr dopiero po minięciu zapisanej wartości.\n"
-                  "linia in: w panelu device pokazuje, co przychodzi z urządzenia." },
+                  "pady i nagrany pattern urządzenia (system 2.6+) grają lustro: pad miga, okno przechodzi na grupę\n"
+                  "granych padów. linia in: w panelu device pokazuje, co przychodzi z urządzenia." },
+                { "lustro (sample) i send to ep-133",
+                  "przeciągnij plik na pad - lustro gra go w daw-ie na osobnych wyjściach (a -> out 1 ... d -> out 4).\n"
+                  "send to ep-133 (eksperymentalne): ten sam plik idzie do wolnego slotu urządzenia i na ten sam pad.\n"
+                  "sync from ep-133: dźwięk ustawiony na padzie urządzenia sam pojawia się w lustrze (co 2 s).\n"
+                  "auto send: plik wczytany na pad sam idzie do urządzenia." },
+                { "gain / pitch",
+                  "duże gałki: gain i pitch wybranego pada w lustrze (to samo co suwaki po prawej). dwuklik = 0.\n"
+                  "gałki urządzenia nie wysyłają midi - ustaw tak samo pad w urządzeniu, jeśli ma brzmieć identycznie." },
                 { "clock",
                   "tempo i start / stop daw-a idą do urządzenia (urządzenie: shift + erase, 101 = odbiór zegara)." },
                 { "nagrywanie przyciskiem urządzenia",
-                  "plugin nie może włączyć nagrywania w daw-ie. w fl studio zrób to skryptem z folderu tools/fl (readme)." },
+                  "play na urządzeniu może włączyć nagrywanie w fl studio - skrypt z folderu tools/fl (readme)." },
                 { "mirror delay / level, monitor device",
                   "delay: przesuń lustro, żeby trafiało razem z nagranym urządzeniem. monitor device: wycisz lustro." },
-                { "keys mode, m / s",
-                  "keys: lustro gra wybrany pad chromatycznie (60 = oryginał). m / s: mute / solo grup w lustrze." },
+                { "m / s, multi-out",
+                  "m / s: mute / solo grup w lustrze. multi-out wyłączony: wszystkie pady na main." },
             };
 
             for (auto& it : items)
@@ -59,7 +58,7 @@ namespace pm::ui
                 g.setColour (colours::ink);
                 g.setFont (mono (11.5f));
                 g.drawMultiLineText (juce::String::fromUTF8 (it.text), r.getX(), r.getY() + 12, r.getWidth());
-                r.removeFromTop (40);
+                r.removeFromTop (44);
             }
 
             g.setColour (colours::inkSoft);

@@ -26,24 +26,18 @@ PadMirrorProcessor::PadMirrorProcessor()
     pMode          = apvts.getRawParameterValue (bridgeMode);
     pChannel       = apvts.getRawParameterValue (midiChannel);
     pClockOn       = apvts.getRawParameterValue (clockOn);
-    pFxX           = apvts.getRawParameterValue (fxX);
-    pFxY           = apvts.getRawParameterValue (fxY);
-    pProgramChange = apvts.getRawParameterValue (programChange);
     pDelay         = apvts.getRawParameterValue (mirrorDelayMs);
     pMonitor       = apvts.getRawParameterValue (monitorDevice);
     pLevel         = apvts.getRawParameterValue (mirrorLevel);
-    pKeysMode      = apvts.getRawParameterValue (keysMode);
-    pKeysPad       = apvts.getRawParameterValue (keysPad);
     pMultiOut      = apvts.getRawParameterValue (multiOut);
-    pPickup        = apvts.getRawParameterValue (knobPickup);
+    pSync          = apvts.getRawParameterValue (deviceSync);
+    pAutoSend      = apvts.getRawParameterValue (autoSend);
 
     for (int g = 0; g < pm::numGroups; ++g)
     {
         pMute[(size_t) g] = apvts.getRawParameterValue (mute (g));
         pSolo[(size_t) g] = apvts.getRawParameterValue (solo (g));
     }
-
-    uploader = std::make_unique<pm::NullSampleUploader>();
 
     for (auto* b : { &outMidi, &injectedMidi, &deviceMidi, &hostFiltered, &mirrorMidi })
         b->ensureSize (8192);
@@ -142,7 +136,46 @@ void PadMirrorProcessor::timerCallback()
         bridge.setInputWanted (mode != pm::param::bridgeOff);
     }
 
-    applyKnobs();
+    // Zakończone uploady do urządzenia: slot zapisany przy padzie, lustro w częstotliwości urządzenia.
+    for (const auto& r : uploader.takeUploaded())
+    {
+        auto& s = library.settings (r.pad);
+        s.deviceSlot = r.slot;
+        s.character = 1;    // 46.9k - urządzenie przelicza wgrany sampel do 46 875 Hz
+    }
+
+    // Sync z urządzenia: pady aktywnego projektu -> lustro (sampel z pamięci podręcznej + gain / pitch / pan / gate).
+    {
+        std::array<int, pm::numPads> mirrorSlots {};
+        for (int pad = 0; pad < pm::numPads; ++pad)
+            mirrorSlots[(size_t) pad] = library.getPadInfo (pad).state == pm::SampleLibrary::PadState::empty
+                                            ? 0 : library.settings (pad).deviceSlot.load();
+        // (pierwsza sekunda: host mógł jeszcze nie wczytać stanu sesji)
+        uploader.setSyncEnabled (pSync->load() > 0.5f && timerTicks > 40, mirrorSlots, bridge.getStatus().deviceName);
+    }
+
+    for (const auto& pl : uploader.takePulled())
+    {
+        auto& s = library.settings (pl.pad);
+        if (pl.slot == 0)
+        {
+            library.clearPad (pl.pad);
+            s.deviceSlot = 0;
+            continue;
+        }
+
+        if (pl.newSample)
+            library.loadFile (pl.pad, pl.file);
+        s.deviceSlot = pl.slot;
+        s.character = 0;     // sampel pochodzi już z urządzenia (46 875 Hz, 16 bit)
+        s.gainDb = juce::jlimit (-48.0f, 12.0f, pl.gainDb);
+        s.pitch = juce::jlimit (-24.0f, 24.0f, pl.pitch);
+        s.pan = pl.pan;
+        s.gate = pl.gate ? 1 : 0;
+        library.sendChangeMessage();
+    }
+
+    checkAutoSend();
 
     // Lista portów / podłączenie / ponowienie otwarcia co 2 s.
     if (++timerTicks % 80 == 0)
@@ -167,82 +200,54 @@ void PadMirrorProcessor::handleDeviceInput (const uint8_t* bytes, int size)
     {
         m.sendAtMs = pm::hiResNowMs();
         deviceNotes.push (m);    // pady / sekwencer urządzenia -> lustro (wątek audio)
-        return;
-    }
-
-    if (size < 3 || type != 0xB0)
-        return;
-
-    const int knobIndex = bytes[1] == pm::param::cc::fxX ? 0 : (bytes[1] == pm::param::cc::fxY ? 1 : -1);
-    if (knobIndex < 0)
-        return;
-
-    auto* target = knobIndex == 0 ? pFxX : pFxY;
-    const int value = bytes[2] & 0x7F;
-    const int stored = juce::jlimit (0, 127, juce::roundToInt (target->load()));
-    const bool enabled = pPickup->load() > 0.5f;
-
-    pm::KnobPickup::Action action;
-    {
-        const juce::SpinLock::ScopedLockType sl (pickupLock);
-        action = pickups[(size_t) knobIndex].onKnob (value, stored, enabled);
-    }
-
-    if (action == pm::KnobPickup::Action::follow)
-    {
-        pendingKnob[(size_t) knobIndex].store (value);
-        knobState[(size_t) knobIndex].store (2);
-        return;
-    }
-
-    // Gałka jeszcze nie złapała zapisanej wartości: przywróć ją w urządzeniu od razu.
-    knobState[(size_t) knobIndex].store (1);
-
-    if ((int) pMode->load() == pm::param::bridgeDirect)
-    {
-        const int channel = juce::jlimit (1, 16, (int) pChannel->load());
-        const uint8_t cc[3] { (uint8_t) (0xB0 | (channel - 1)), bytes[1], (uint8_t) stored };
-        bridge.sendNow (cc, 3);
     }
 }
-
-void PadMirrorProcessor::applyKnobs()
+bool PadMirrorProcessor::uploadPadToDevice (int pad)
 {
-    const bool enabled = pPickup->load() > 0.5f;
-    const auto generation = bridge.getConnectionGeneration();
-    const bool resetAll = generation != pickupGeneration || enabled != lastPickupEnabled;
-    pickupGeneration = generation;
-    lastPickupEnabled = enabled;
+    if (! pm::isValidPad (pad))
+        return false;
 
-    for (int k = 0; k < 2; ++k)
+    const auto info = library.getPadInfo (pad);
+    const juce::File file (info.path);
+    if (info.path.isEmpty() || ! file.existsAsFile())
+        return false;
+
+    pm::DeviceLink::Job job;
+    job.pad = pad;
+    job.file = file;
+    job.preferredSlot = library.settings (pad).deviceSlot.load();
+    job.deviceName = bridge.getStatus().deviceName;
+    uploader.enqueue (job);
+    return true;
+}
+
+void PadMirrorProcessor::checkAutoSend()
+{
+    // Auto send: plik wczytany na pad w oknie (przeciągnięcie, load, przywrócenie) idzie sam do urządzenia.
+    // Nie wysyłamy: przy otwarciu sesji (pierwszy przebieg tylko zapamiętuje ścieżki), sampli pobranych
+    // z urządzenia (pamięć podręczna sync) ani plików, których nie udało się wczytać.
+    if (timerTicks < 40)
+        return;    // host mógł jeszcze nie wczytać stanu sesji
+
+    const auto cache = pm::DeviceLink::getCacheFolder();
+    const bool enabled = pAutoSend->load() > 0.5f;
+
+    for (int pad = 0; pad < pm::numPads; ++pad)
     {
-        auto* param = apvts.getParameter (k == 0 ? pm::param::fxX : pm::param::fxY);
-        auto* raw = k == 0 ? pFxX : pFxY;
+        const auto info = library.getPadInfo (pad);
+        if (info.state == pm::SampleLibrary::PadState::loading)
+            continue;    // poczekaj na wynik wczytania
 
-        const int v = pendingKnob[(size_t) k].exchange (-1);
-        if (v >= 0 && param != nullptr)
-        {
-            param->beginChangeGesture();
-            param->setValueNotifyingHost (param->convertTo0to1 ((float) v));
-            param->endChangeGesture();
-        }
+        const auto path = info.state == pm::SampleLibrary::PadState::loaded ? info.path : juce::String();
+        if (path == autoSendPaths[(size_t) pad])
+            continue;
 
-        const juce::SpinLock::ScopedLockType sl (pickupLock);
-        auto& p = pickups[(size_t) k];
-
-        if (resetAll)
-        {
-            p.reset();
-            knobState[(size_t) k].store (0);
-        }
-        else if (pendingKnob[(size_t) k].load() < 0)
-        {
-            // Zmiana z automatyki albo z okna pluginu: gałka musi ją znów "złapać".
-            p.parameterChanged (juce::jlimit (0, 127, juce::roundToInt (raw->load())));
-            if (! p.isPickedUp() && knobState[(size_t) k].load() == 2)
-                knobState[(size_t) k].store (1);
-        }
+        autoSendPaths[(size_t) pad] = path;
+        if (autoSendReady && enabled && path.isNotEmpty() && ! juce::File (path).isAChildOf (cache))
+            uploadPadToDevice (pad);
     }
+
+    autoSendReady = true;
 }
 
 juce::String PadMirrorProcessor::getMidiInText()
@@ -327,8 +332,6 @@ void PadMirrorProcessor::processDeviceMidi (const juce::MidiBuffer& in, int numS
     if (mode == bridgeDirect && ! realtime)
         mode = bridgeOff;
 
-    bool forceFx = false;
-
     if (mode != lastMode || channel != lastChannel)
     {
         flushHeldNotes (lastMode, lastChannel, wall, sr);   // żadna nuta nie zawiśnie w urządzeniu
@@ -342,20 +345,7 @@ void PadMirrorProcessor::processDeviceMidi (const juce::MidiBuffer& in, int numS
 
         lastMode = mode;
         lastChannel = channel;
-        forceFx = true;
     }
-
-    const auto generation = bridge.getConnectionGeneration();
-    if (generation != lastConnectionGeneration)
-    {
-        lastConnectionGeneration = generation;
-        forceFx = true;    // świeżo otwarty port: wyślij aktualne FX X / Y
-    }
-
-    // Każdy start transportu przywraca w urządzeniu zapisane FX X / Y (gałki mogły być przekręcone).
-    if (ts.playing && ! lastPlaying)
-        forceFx = true;
-    lastPlaying = ts.playing;
 
     clock.setActive (mode == bridgeDirect);
     clock.setClockEnabled (clockEnabled);
@@ -365,27 +355,7 @@ void PadMirrorProcessor::processDeviceMidi (const juce::MidiBuffer& in, int numS
 
     const uint8_t status = (uint8_t) (channel - 1);
 
-    // FX X / Y -> CC 12 / 13 (tylko przy zmianie)
-    const int x = juce::jlimit (0, 127, juce::roundToInt (pFxX->load()));
-    const int y = juce::jlimit (0, 127, juce::roundToInt (pFxY->load()));
-
-    if (x != lastFxX || forceFx)
-    {
-        const uint8_t cc[3] { (uint8_t) (0xB0 | status), (uint8_t) cc::fxX, (uint8_t) x };
-        emitToDevice (cc, 3, 0, mode, wall, sr);
-        lastFxX = x;
-    }
-
-    if (y != lastFxY || forceFx)
-    {
-        const uint8_t cc[3] { (uint8_t) (0xB0 | status), (uint8_t) cc::fxY, (uint8_t) y };
-        emitToDevice (cc, 3, 0, mode, wall, sr);
-        lastFxY = y;
-    }
-
-    // Nuty i kontrolery z toru DAW-a -> urządzenie, na wybranym kanale
-    const bool allowProgram = pProgramChange->load() > 0.5f;
-
+    // Nuty i kontrolery z toru DAW-a -> urządzenie, na wybranym kanale (bez program change)
     for (const auto meta : in)
     {
         const auto* raw = meta.data;
@@ -396,7 +366,7 @@ void PadMirrorProcessor::processDeviceMidi (const juce::MidiBuffer& in, int numS
 
         const uint8_t type = raw[0] & 0xF0;
 
-        if (type == 0xC0 && ! allowProgram)
+        if (type == 0xC0)
             continue;
 
         uint8_t bytes[3] { (uint8_t) (type | status), size > 1 ? raw[1] : (uint8_t) 0, size > 2 ? raw[2] : (uint8_t) 0 };
@@ -492,37 +462,19 @@ void PadMirrorProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::M
     // --- nuty z urządzenia (pady / sekwencer urządzenia) -------------------------------------------------
     // Grają lustro, ale nie wracają do urządzenia. Gdy DAW też podaje wejście urządzenia na ten tor
     // (np. żeby nagrać pattern w piano rollu), ta sama nuta przyjdzie drugi raz z hosta - pomijamy ją,
-    // inaczej urządzenie zagrałoby ją podwójnie.
-    //
-    // Pattern urządzenia wysyła każdy krok jako nutę 60 na kanale MIDI pada (ustawienie pada w urządzeniu),
-    // więc pad rozpoznajemy po kanale: kanał 2..16 przypisany padowi w oknie -> nuta tego pada.
-    std::array<int, 17> padForChannel;
-    padForChannel.fill (-1);
-    for (int pad = pm::numPads - 1; pad >= 0; --pad)
-    {
-        const int ch = library.settings (pad).patternChannel.load (std::memory_order_relaxed);
-        if (ch >= 2 && ch <= 16)
-            padForChannel[(size_t) ch] = pad;
-    }
-
+    // inaczej urządzenie zagrałoby ją podwójnie. Od systemu 2.6 urządzenie wysyła i pady na żywo, i pattern
+    // jako nuty z mapy padów (36-83), więc nuta = pad.
     deviceMidi.clear();
     while (auto* m = deviceNotes.peek())
     {
-        uint8_t bytes[3] { m->bytes[0], m->bytes[1], m->bytes[2] };
+        const uint8_t bytes[3] { m->bytes[0], m->bytes[1], m->bytes[2] };
         const int note = bytes[1] & 0x7F;
-        const int channel = (bytes[0] & 0x0F) + 1;
         const bool on = (bytes[0] & 0xF0) == 0x90 && bytes[2] > 0;
 
         if (on)
         {
             deviceNoteMs[(size_t) note] = m->sendAtMs;
             deviceNoteCount[(size_t) note] = (uint8_t) juce::jmin (16, deviceNoteCount[(size_t) note] + 1);
-        }
-
-        if (const int mapped = padForChannel[(size_t) channel]; mapped >= 0)
-        {
-            bytes[0] = (uint8_t) (bytes[0] & 0xF0);           // kanał 1
-            bytes[1] = (uint8_t) pm::noteForPad (mapped);
         }
 
         deviceMidi.addEvent (bytes, 3, 0);
@@ -559,18 +511,6 @@ void PadMirrorProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::M
             continue;
         }
 
-        // Nuty patternu nagrane w DAW-ie z kanałem pada (np. FL zapisuje kanał): ta sama zamiana na nutę pada.
-        if ((type == 0x90 || type == 0x80) && meta.numBytes >= 3)
-        {
-            if (const int mapped = padForChannel[(size_t) ((raw[0] & 0x0F) + 1)]; mapped >= 0)
-            {
-                const uint8_t remapped[3] { (uint8_t) type, (uint8_t) pm::noteForPad (mapped), raw[2] };
-                hostFiltered.addEvent (remapped, 3, meta.samplePosition);
-                filtered = true;
-                continue;
-            }
-        }
-
         hostFiltered.addEvent (raw, meta.numBytes, meta.samplePosition);
     }
 
@@ -586,15 +526,12 @@ void PadMirrorProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::M
         mirrorInput = &mirrorMidi;
     }
 
-    const bool keys = pKeysMode->load() > 0.5f;
-    const int keysPadIndex = juce::jlimit (0, pm::numPads - 1, juce::roundToInt (pKeysPad->load()));
-
     for (const auto meta : *mirrorInput)
     {
         const auto msg = meta.getMessage();
         if (msg.isNoteOn())
         {
-            const int pad = keys ? keysPadIndex : pm::padForNote (msg.getNoteNumber());
+            const int pad = pm::padForNote (msg.getNoteNumber());
             if (pad >= 0)
                 padHits[(size_t) pad].fetch_add (1, std::memory_order_relaxed);
         }
@@ -605,7 +542,7 @@ void PadMirrorProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::M
         const auto msg = meta.getMessage();
         if (msg.isNoteOn())
         {
-            const int pad = keys ? keysPadIndex : pm::padForNote (msg.getNoteNumber());
+            const int pad = pm::padForNote (msg.getNoteNumber());
             if (pad >= 0)
             {
                 lastDevicePad.store (pad, std::memory_order_relaxed);
@@ -652,8 +589,6 @@ void PadMirrorProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::M
         }
         bp.levelGain = juce::Decibels::decibelsToGain (pLevel->load(), -59.9f);
         bp.delaySamples = juce::roundToInt (pDelay->load() * getSampleRate() / 1000.0);
-        bp.keysMode = pKeysMode->load() > 0.5f;
-        bp.keysPad = juce::roundToInt (pKeysPad->load());
 
         sampler.process (*mirrorInput, buffer.getNumSamples(), bp, outs, enabled);
     }

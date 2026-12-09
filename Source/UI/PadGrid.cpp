@@ -14,15 +14,13 @@ namespace pm::ui
         }
     }
 
-    void PadComponent::setContent (Content c, const juce::String& sampleName, int outputBus, int deviceSlot, bool keysPad)
+    void PadComponent::setContent (Content c, const juce::String& sampleName, int outputBus)
     {
-        if (c != content || sampleName != name || outputBus != bus || deviceSlot != slot || keysPad != keys)
+        if (c != content || sampleName != name || outputBus != bus)
         {
             content = c;
             name = sampleName;
             bus = outputBus;
-            slot = deviceSlot;
-            keys = keysPad;
             repaint();
         }
     }
@@ -105,12 +103,8 @@ namespace pm::ui
         g.setFont (mono (unit * 10.5f));
         g.drawFittedText (text, top.toNearestInt(), juce::Justification::topLeft, 2, 0.8f);
 
-        // wyjście / slot urządzenia / keys - drobny nadruk
-        juce::String tags = bus == 0 ? "main" : "out " + juce::String (bus);
-        if (slot > 0)
-            tags << "  #" << juce::String (slot).paddedLeft ('0', 3);
-        if (keys)
-            tags << "  keys";
+        // wyjście - drobny nadruk
+        const juce::String tags = bus == 0 ? "main" : "out " + juce::String (bus);
 
         g.setColour (lit ? white : padText);
         g.setFont (mono (unit * 9.0f));

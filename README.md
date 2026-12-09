@@ -2,7 +2,8 @@
 
 Instrument VST3 (na macOS także AU) dla samplera Teenage Engineering EP-133 K.O. II. Robi dwie rzeczy naraz:
 
-1. **Sterowanie** – nuty, CC, FX X / Y (CC 12 / 13), MIDI clock i start/stop idą z toru DAW-a do urządzenia.
+1. **Sterowanie** – nuty, CC, MIDI clock i start/stop idą z toru DAW-a do urządzenia; pady i pattern urządzenia
+   grają z powrotem lustro (urządzenie z systemem 2.6+).
 2. **Lustro** – plugin sam gra te same sample co urządzenie, każdy pad na wybranym wyjściu (główne stereo + 16 stereo),
    żeby kick, snare itd. trafiły w DAW-ie na osobne kanały miksera. Urządzenie ma tylko jedno wyjście stereo.
 
@@ -47,9 +48,7 @@ w *Options › Manage plugins* i kliknij *Find plugins*.
 | C | 60–71 | jw. |
 | D | 72–83 | jw. |
 
-Tryb keys urządzenia: pady jako klawiatura 0–127 (w lustrze: przełącznik *keys mode*, wybrany pad grany
-chromatycznie, nuta 60 = oryginalna wysokość). CC: 1 vibrato, 12 FX X, 13 FX Y, 64 sustain. Program change
-przekazywany tylko po włączeniu *prog. change (exp.)* – nie jest potwierdzony w instrukcji.
+CC przekazywane z toru do urządzenia (np. 1 vibrato, 64 sustain). Program change nie jest przekazywany.
 
 ## FL Studio
 
@@ -108,12 +107,13 @@ ani przycisku record – tego żaden plugin nie odczyta.
 - **Pady i pattern urządzenia grają lustro** (tryb *port* albo *host*): plugin sam otwiera wejście MIDI urządzenia
   (Windows MIDI Services pozwala dzielić port z FL). Pad w oknie miga, a okno przechodzi na grupę, z której grasz
   (po dwóch uderzeniach z tej samej grupy – pattern z kilku grup nie skacze po oknie).
-- **Pattern z urządzenia**: odtwarzany pattern wysyła **każdy krok jako nutę 60** (wysokość kroku) **na kanale MIDI pada**
-  (sprawdzone na sprzęcie; nuta główna pada tego nie zmienia, zmienia tylko nutę pada granego na żywo). Pady
-  rozróżnia się więc kanałem: w urządzeniu każdemu padowi z patternu ustaw inny kanał 2–16 (SHIFT + SOUND, strona
-  MIDI, gałka X), a w pluginie przy tym samym padzie wybierz ten sam kanał w polu **ch** obok wyjścia. Kanał 1
-  zostaw dla padów granych na żywo (wysyłają nuty 36–83 na kanale 1). Kanał nieprzypisany = nuta 60 trafia
-  w pad „.” grupy C.
+- **System 2.6 i nowszy** (sprawdzone po aktualizacji i resecie): pattern wysyła **nuty z mapy padów na kanale 1**
+  (A „.” = 36 …), tak jak pady grane na żywo – plugin rozpoznaje pady bez żadnych ustawień.
+  Pad z własnym kanałem w 2.6 odbiera tylko na tym kanale, więc nie przypisuj padom kanałów. Przyciski funkcyjne,
+  gałki i zmiana grupy nadal nie wysyłają MIDI. Otwarte narzędzie aktualizacji w przeglądarce odpytuje urządzenie
+  przez SysEx – plugin te komunikaty pomija.
+- **System 2.5 i starszy**: pattern wysyłał każdy krok jako nutę 60 na kanale pada – plugin tego nie obsługuje,
+  zaktualizuj urządzenie do 2.6.
 - **Nagrywanie nut z urządzenia w FL**: wejście „EP-133” w *Options › MIDI settings* włączone i skierowane na kanał
   pluginu. Nuty, które przyszły z urządzenia i wracają przez FL, plugin rozpoznaje (ta sama nuta do 300 ms) i nie
   odsyła ich do urządzenia – nic nie gra podwójnie. Nagrane w piano rollu nuty później grają urządzenie normalnie.
@@ -131,7 +131,10 @@ ani przycisku record – tego żaden plugin nie odczyta.
 
 `build\PadMirrorProbe_artefacts\Release\PadMirrorProbe.exe` (budowane przez CMake, target `PadMirrorProbe`):
 `listen 60` – co przychodzi z urządzenia; `notes` – wysyła nuty na kanałach 1–16 i mierzy dźwięk z wejścia
-USB audio urządzenia; `fx` – CC 12 / 13 w trakcie dźwięku; `clock` – start + zegar 4 s.
+USB audio urządzenia; `clock` – start + zegar 4 s; `pad <nuta>` – jedno uderzenie + pomiar.
+SysEx (wgrywanie sampli): `ep-info` (tylko odczyt: aktywny projekt, zajęte sloty), `ep-meta <fid>`,
+`ep-upload <wav|tone> <slot>` (tylko do wolnego slotu), `ep-assign <pad 0–47> <slot>`, `ep-play <slot>`,
+`ep-pad <plik.wav> <pad>` (cała ścieżka pluginu na tonie testowym), `ep-delete-test <slot>` (usuwa tylko ton testowy), `ep-pads` (sloty 48 padów aktywnego projektu), `ep-get <slot> <plik.wav>` (pobranie sampla), `ep-events <s>` (nasłuch zdarzeń).
 
 ## Clock, transport i opóźnienie (każdy DAW)
 
@@ -151,26 +154,14 @@ z obu źródeł i przesuwaj suwak, aż transjenty się pokryją (opóźnienie je
 **monitor device** wycisza lustro (zostaje tylko sterowanie) – przydatne do porównania z oryginałem.
 **m / s** pod grupami to mute / solo grup w lustrze.
 
-### Gałki FX X / Y urządzenia (przywracanie i przejęcie)
+### Gałki gain / pitch
 
-Gałki urządzenia nie mają silnika, więc po zmianie FX X / Y z DAW-a ich fizyczne położenie nie zgadza się
-z zapisaną wartością. Plugin robi dwie rzeczy (tylko tryb **port**):
+Dwa duże pokrętła po lewej to **gain** i **pitch** (półtony) wybranego pada w lustrze – te same wartości co
+suwaki w sekcji *pad* (dwuklik = 0). Są ustawieniem pada (zapisywanym w sesji), nie parametrem automatyki.
+Gałki urządzenia nie wysyłają MIDI, więc ich nie odczytamy – jeśli pad ma brzmieć jak w urządzeniu, ustaw go tak samo.
 
-- **przy każdym Play** (i po podłączeniu urządzenia) wysyła zapisane FX X / Y (CC 12 / 13), więc utwór zawsze
-  startuje z tymi samymi wartościami, nawet gdy ktoś przekręcił gałkę;
-- **knob pickup** (pasek na dole, domyślnie włączony): plugin otwiera też wejście MIDI urządzenia. Ruch gałki,
-  która jest daleko od zapisanej wartości, jest ignorowany – plugin od razu odsyła do urządzenia zapisaną wartość
-  (pod pokrętłem pojawia się pomarańczowe **czeka**). Gdy gałka przejdzie przez zapisaną wartość, przejmuje
-  parametr (**gałka**): od tej chwili jej ruch zmienia FX X / Y w pluginie (z gestem – FL nagra to jako
-  automatykę). Zmiana z automatyki albo z okna pluginu znowu „odczepia” gałkę.
-  Wyłączony pickup: gałka zawsze od razu steruje parametrem.
-
-Pickup działa tylko, jeśli urządzenie wysyła CC z gałek X / Y. Sprawdź to w panelu **device**: linia
-`in:` pokazuje ostatnie komunikaty z urządzenia (np. `cc12=087 ch01`). Jeśli przy kręceniu gałką nic się nie
-pojawia, urządzenie nie wysyła tych CC (sprawdź ustawienia MIDI out w urządzeniu) – wtedy zostaje samo
-przywracanie przy Play. Jeśli wejście urządzenia jest zajęte przez DAW, panel pokaże komunikat: wyłącz wejście
-urządzenia w ustawieniach MIDI DAW-a (wyjście może zostać używane przez plugin w trybie port).
-
+Panel **device** ma linię `in:` z ostatnimi komunikatami z urządzenia (np. `note 036 v100 ch01`). Jeśli wejście
+urządzenia jest zajęte przez DAW, panel pokaże komunikat: wyłącz wejście urządzenia w ustawieniach MIDI DAW-a.
 ## Ustawienia urządzenia
 
 Według oficjalnego przewodnika (sekcja SYSTEM): ustawienia systemowe otwiera **SHIFT + ERASE**, a parametry
@@ -193,25 +184,24 @@ Od firmware 2.5 urządzenie działa jako zgodny z klasą interfejs USB audio (st
 ## Sample w lustrze
 
 - Przeciągnij plik WAV / AIFF / FLAC na pad (pad podświetla się konturem) albo kliknij dwukrotnie pad
-  (wybór pliku), albo *load* w sekcji *pad*. Prawy klik: menu (load, clear, use as keys pad).
+  (wybór pliku), albo *load* w sekcji *pad*. Prawy klik: menu (load, clear, send to ep-133).
 - Ustawienia pada: gain, pan, pitch (półtony), one-shot / gate, wyjście, **character** (off / 46.9k / 32k / 26.3k –
   przeliczenie do natywnych częstotliwości urządzenia 46 875 / 32 000 / 26 250 Hz, 16 bit, prosta interpolacja).
 - Ponowne uderzenie pada ucisza jego poprzedni dźwięk (jak w urządzeniu).
 - W stanie sesji zapisują się ścieżki plików i wszystkie ustawienia. Brakujący plik nie psuje sesji:
   pad pokazuje `brak: …`, a ścieżka zostaje zapisana dalej.
-- **device slot** – numer dźwięku w urządzeniu (1–999), przygotowany pod etap 2 (upload sampli).
 
 ## Struktura
 
 ```
 Source/
   Core/          czysta logika (testowana): PadMap, OutputRouting, ClockMath (harmonogram zegara),
-                 ShortMidiQueue (kolejka bez blokad), TransportSnapshot (seqlock), KnobPickup (przejęcie gałek)
+                 ShortMidiQueue (kolejka bez blokad), TransportSnapshot (seqlock), EpSysex (protokół SysEx)
   Midi/          MidiBridge (port, wykrywanie, komunikaty), ClockSender (wątek zegara), PreciseTime
   Sampler/       SampleData (dekodowanie, wersje "charakteru"), SampleLibrary (ładowanie w tle, wymiana
                  między wątkami, stan), MirrorSampler (silnik głosów, routing, opóźnienie)
-  Device/        IDeviceSampleUploader - interfejs pod etap 2 (bez logiki SysEx)
-  UI/            MirrorLookAndFeel, PixelDisplay, PadGrid, PadInspector, DevicePanel
+  Device/        wgrywanie sampli przez SysEx: EpFileClient, EpAudio, DeviceLink (protokół: Core/EpSysex)
+  UI/            MirrorLookAndFeel, PixelDisplay, PadGrid, PadInspector, DevicePanel, HelpOverlay (instrukcja ?)
   PluginProcessor / PluginEditor / Parameters
 Tests/           testy jednostkowe (juce::UnitTest)
 Tools/capture_window.ps1   zrzut okna Standalone do PNG
@@ -223,8 +213,53 @@ Tools/FL/                  skrypt kontrolera FL Studio (play / record z urządze
 Wątek audio nie alokuje i nie blokuje: MIDI do portu idzie przez kolejkę bez blokad do wątku zegara, transport
 przez seqlock, sample są podmieniane atomowo i zwalniane na wątku wiadomości po czasie karencji.
 
-## Etap 2 (przygotowane, niezaimplementowane)
+## Pobieranie dźwięków z urządzenia – sync from ep-133 (eksperymentalne)
 
-Wgrywanie sampli do slotów 1–999 przez USB MIDI SysEx (protokół nieudokumentowany). Jest interfejs
-`pm::IDeviceSampleUploader` (`Source/Device`), pusta implementacja `NullSampleUploader`, numer slotu przy każdym
-padzie (zapisywany w stanie) i nieaktywny przycisk *upload* w oknie.
+Przełącznik **sync from ep-133** (dół okna, domyślnie włączony): co ~2 s plugin czyta przez SysEx przypisania 48 padów
+**aktywnego projektu** urządzenia (ok. 0,3 s na wszystkie). Gdy na urządzeniu przypiszesz padowi inny dźwięk albo zmienisz
+jego ustawienia, lustro samo się aktualizuje:
+
+- sampel ze slotu jest pobierany (ok. 0,25 s na sekundę dźwięku) do pamięci podręcznej
+  `%APPDATA%\TKSounds\PadMirror\DeviceSamples` (WAV z przycięciem start / end z pada; w nazwie slot, suma kontrolna
+  i przycięcie, więc ten sam dźwięk nie jest pobierany drugi raz),
+- gain (`sound.amplitude`, krzywa zmierzona na 2.5.1), pitch, pan i one-shot / gate (`playmode` „key” = gate) przechodzą
+  do ustawień pada w lustrze; character = off (sampel jest już w formacie urządzenia),
+- pad wyczyszczony na urządzeniu czyści lustro – tylko jeśli lustro grało dźwięk z urządzenia; plik wczytany lokalnie
+  na pad pusty w urządzeniu zostaje,
+- przy pierwszym odczycie (otwarcie sesji) pady, które w lustrze już pochodzą z tego samego slotu, zostają z ustawieniami z okna,
+- zmiana projektu na urządzeniu = całe lustro według nowego projektu.
+
+Lokalna zmiana w oknie (gałki, plik) nie wraca do urządzenia, dopóki nie użyjesz *send to ep-133*; następna zmiana tego pada
+na urządzeniu nadpisze lustro. Pod przełącznikiem: projekt i liczba padów z dźwiękiem albo błąd (np. brak urządzenia –
+ponowienie co 5 s). Przy pracy z narzędziem do sampli w przeglądarce wyłącz sync (urządzenie obsługuje jedną sesję naraz).
+Nie synchronizujemy: obwiedni (attack / release), time stretch, pętli, efektów, mute grup.
+## Wgrywanie sampli do urządzenia (eksperymentalne)
+
+**send to ep-133** w sekcji *pad* (albo prawy klik na padzie: *send to ep-133*, *send all loaded pads to ep-133*)
+wgrywa plik pada do urządzenia i przypisuje go do **tego samego pada w aktywnym projekcie** urządzenia – lustro
+i urządzenie grają wtedy ten sam sampel.
+
+Przełącznik **auto send** (dół okna, domyślnie włączony): każdy plik wczytany na pad w oknie (przeciągnięcie, *load*)
+idzie do urządzenia sam, bez klikania. Nie są wysyłane: pady przywrócone przy otwarciu sesji, sample pobrane z urządzenia
+(sync) ani pliki, których nie udało się wczytać. Kilka plików naraz trafia do kolejki.
+
+- Plik jest zamieniany na mono 46 875 Hz 16 bit (urządzenie i tak przechowuje sample w tym formacie), maks. 120 s.
+- Nazwa sampla w urządzeniu: maks. 16 znaków (OS 2.6 odrzuca dłuższe komunikatem „invalid length”); `_` / `-` = spacja,
+  krótkie prefiksy paczek wielkimi literami (np. „TRKTRN_MMV_” ze Splice) są pomijane. Gdy nazwa mimo to zostanie odrzucona,
+  sampel dostaje nazwę „slot N” – i tak jest przypisany do pada.
+  Wysyłanie trwa ok. 3 s na 1 s dźwięku; postęp i wynik są pod przyciskiem.
+- Slot: pierwszy wolny (1–999). Ponowne wysłanie pada nadpisuje tylko jego poprzedni slot i tylko wtedy, gdy ten slot
+  ma nadal sampel o tej samej nazwie – cudzych sampli plugin nie nadpisuje i nic nie usuwa.
+- Po udanym wysłaniu przy padzie zapisuje się numer slotu, a lustro przełącza się na *character 46.9k*
+  (ta sama częstotliwość co w urządzeniu). Ustawienia dźwięku pada w urządzeniu (pitch, głośność…) zostają domyślne.
+- Działa w trybach *port* i *host* (plugin otwiera na chwilę własne porty MIDI urządzenia). W tym czasie zamknij
+  oficjalne narzędzie do sampli w przeglądarce – urządzenie obsługuje tylko jedną taką sesję naraz.
+- Gdy urządzenie zgłosi błąd firmware, plugin przerywa kolejkę i prosi o wyłączenie i włączenie urządzenia.
+
+Protokół (SysEx „system plików”, którego używa oficjalne narzędzie) nie jest opisany przez producenta. Implementacja
+wg dokumentacji społeczności: [kmorrill/ep-series-sysex](https://github.com/kmorrill/ep-series-sysex) (MIT) i
+[ZacharySBrown/ep133-ppak](https://github.com/ZacharySBrown/ep133-ppak) (MIT), sprawdzonych na systemie 2.5.1.
+Na systemie 2.6 sprawdzone tutaj na sprzęcie 2026-12-09: odczyt listy sampli i aktywnego projektu, upload do wolnego
+slotu, przypisanie do pada (metadana `sym`), odsłuch (pomiar USB audio). Kod: `Source/Core/EpSysex.*` (ramki, packed7,
+testy w `Tests/EpSysexTests.cpp`), `Source/Device/EpFileClient.*` (sesja), `EpAudio.*` (konwersja),
+`DeviceLink.*` (kolejka w wątku tła).
