@@ -17,6 +17,16 @@ On top of that it can exchange samples with the device over USB (experimental):
 The plugin also works without the device connected (mirror only). The interface is PadMirror's own design, with no
 logos or names of the device maker.
 
+## Installing (Windows)
+
+Download the installer from [`Installer/Output`](Installer/Output) (`TKSounds_PadMirror_<version>_Setup.exe`) and run it.
+It installs the VST3 plugin to `C:\Program Files\Common Files\VST3`, and optionally the Standalone app and the FL Studio
+controller script. The installer is not code-signed, so Windows SmartScreen may warn you: *More info › Run anyway*.
+Uninstall from *Settings › Apps*.
+
+To build the installer yourself (Inno Setup 6 needed): `.\Installer\build_installer.ps1`
+(builds the plugin, then the installer, with the version from `CMakeLists.txt`; `-NoBuild` = installer only).
+
 ## Building
 
 Requirements: CMake 3.22+, a C++17 compiler, JUCE 9 (locally in `C:\JUCE` / `~/JUCE`; if it is not there, CMake

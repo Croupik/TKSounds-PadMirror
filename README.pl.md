@@ -12,6 +12,16 @@ Instrument VST3 (na macOS także AU) dla samplera Teenage Engineering EP-133 K.O
 Plugin działa też bez podłączonego urządzenia (wtedy tylko lustro). Interfejs jest własnym projektem PadMirror,
 bez logo i nazw producenta urządzenia.
 
+## Instalacja (Windows)
+
+Pobierz instalator z [`Installer/Output`](Installer/Output) (`TKSounds_PadMirror_<wersja>_Setup.exe`) i uruchom go.
+Instaluje plugin VST3 do `C:\Program Files\Common Files\VST3`, a do wyboru także wersję Standalone i skrypt kontrolera
+FL Studio. Instalator nie jest podpisany cyfrowo, więc Windows SmartScreen może ostrzec: *Więcej informacji › Uruchom mimo to*.
+Odinstalowanie: *Ustawienia › Aplikacje*.
+
+Własny instalator (potrzebny Inno Setup 6): `.\Installer\build_installer.ps1`
+(buduje plugin, potem instalator, wersja z `CMakeLists.txt`; `-NoBuild` = tylko instalator).
+
 ## Budowanie
 
 Wymagania: CMake 3.22+, kompilator C++17, JUCE 9 (lokalnie w `C:\JUCE` / `~/JUCE`; jeśli go tam nie ma, CMake
