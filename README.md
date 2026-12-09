@@ -263,3 +263,15 @@ Na systemie 2.6 sprawdzone tutaj na sprzęcie 2026-12-09: odczyt listy sampli i 
 slotu, przypisanie do pada (metadana `sym`), odsłuch (pomiar USB audio). Kod: `Source/Core/EpSysex.*` (ramki, packed7,
 testy w `Tests/EpSysexTests.cpp`), `Source/Device/EpFileClient.*` (sesja), `EpAudio.*` (konwersja),
 `DeviceLink.*` (kolejka w wątku tła).
+
+## Licencja
+
+TKSounds PadMirror jest wolnym oprogramowaniem na licencji **GNU Affero General Public License v3.0** (plik `LICENSE`).
+Możesz go pobierać, używać, zmieniać i rozpowszechniać; zmienione wersje rozpowszechniasz na tej samej licencji, z kodem źródłowym.
+AGPLv3 wynika z JUCE: moduły JUCE są dostępne jako open source właśnie na AGPLv3 (albo na licencji komercyjnej JUCE).
+
+- Protokół systemu plików urządzenia opisano na podstawie projektów społeczności na licencji MIT:
+  [kmorrill/ep-series-sysex](https://github.com/kmorrill/ep-series-sysex) i
+  [ZacharySBrown/ep133-ppak](https://github.com/ZacharySBrown/ep133-ppak) (krzywa głośności pada z pomiarów kmorrill).
+- Projekt nie jest powiązany z teenage engineering. EP-133 i K.O. II są znakami towarowymi ich właścicieli; nazwy służą
+  wyłącznie do opisu zgodności. Funkcje SysEx są eksperymentalne i korzystasz z nich na własną odpowiedzialność.
