@@ -97,14 +97,6 @@ If the DAW has not enabled an output, a pad assigned to it plays on *main* (the 
   *Disabled* so the plugin can open it in **port** mode. In **host** mode leave it enabled
   and set the track's MIDI output (*Route › MIDI hardware output*) to the device.
 
-## LUNA (multi-out)
-
-- Add the plugin on an instrument track. Add extra outputs from the plugin window or by right-clicking
-  (Ctrl + click) the channel name in the LUNA mixer; each output becomes its own track
-  ([UA help](https://help.uaudio.com/hc/en-us/articles/30088622351636-Using-Multi-Output-Plug-Ins-in-LUNA)).
-- Deleting the main instrument track also deletes its output tracks.
-- MIDI port: if LUNA has the device's MIDI output open, use **host** mode in the plugin or disable the
-  device in LUNA's MIDI settings so **port** mode (with clock) can open it.
 
 ## Controlling from the device (device → plugin / DAW)
 
