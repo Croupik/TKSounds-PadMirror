@@ -28,7 +28,7 @@ namespace pm::ui
         for (auto* b : { &loadButton, &clearButton })
             addAndMakeVisible (*b);
 
-        loadButton.setTooltip (juce::String::fromUTF8 ("wybierz plik wav / aiff (albo przeciągnij plik na pad)"));
+        loadButton.setTooltip (juce::String::fromUTF8 ("choose a wav / aiff file (or drop a file on a pad)"));
         loadButton.onClick = [this] { if (onLoadRequest) onLoadRequest (pad); };
         clearButton.onClick = [this] { library.clearPad (pad); };
 
@@ -68,7 +68,7 @@ namespace pm::ui
         }
         oneShot.onClick = [this] { setGate (false); };
         gate.onClick = [this] { setGate (true); };
-        gate.setTooltip (juce::String::fromUTF8 ("gate: dźwięk gra, dopóki trzymasz nutę"));
+        gate.setTooltip (juce::String::fromUTF8 ("gate: the sound plays while the note is held"));
 
         output.addItem ("main", 1);
         for (int i = 1; i <= numAuxOutputs; ++i)
@@ -88,13 +88,13 @@ namespace pm::ui
             b.onClick = [this, i] { setCharacter (i); };
             addAndMakeVisible (b);
         }
-        character[0].setTooltip (juce::String::fromUTF8 ("charakter urządzenia: przeliczenie sampla do natywnej częstotliwości"));
+        character[0].setTooltip (juce::String::fromUTF8 ("device character: resample to the device's native rate"));
 
         styleLabel (deviceLabel, "device");
         addAndMakeVisible (deviceLabel);
-        uploadButton.setTooltip (juce::String::fromUTF8 ("eksperymentalne: wgrywa sampel pada do wolnego slotu urządzenia (mono 46 875 hz)\n"
-                                                         "i przypisuje go do tego samego pada w aktywnym projekcie urządzenia.\n"
-                                                         "zamknij wtedy narzędzie do sampli w przeglądarce. ok. 3 s wysyłania na 1 s dźwięku."));
+        uploadButton.setTooltip (juce::String::fromUTF8 ("experimental: uploads the pad sample to a free slot on the device (mono 46 875 hz)\n"
+                                                         "and assigns it to the same pad in the device's active project.\n"
+                                                         "close the browser sample tool meanwhile. about 3 s of sending per 1 s of audio."));
         uploadButton.onClick = [this] { if (onUploadRequest) onUploadRequest (pad); };
         addAndMakeVisible (uploadButton);
         uploadStatus.setFont (mono (10.5f));
@@ -151,10 +151,10 @@ namespace pm::ui
         juce::String text;
         switch (info.state)
         {
-            case SampleLibrary::PadState::empty:   text = juce::String::fromUTF8 ("pusty - przeciągnij plik na pad"); break;
-            case SampleLibrary::PadState::loading: text = juce::String::fromUTF8 ("ładowanie: ") + info.name; break;
+            case SampleLibrary::PadState::empty:   text = juce::String::fromUTF8 ("empty - drop a file on the pad"); break;
+            case SampleLibrary::PadState::loading: text = juce::String::fromUTF8 ("loading: ") + info.name; break;
             case SampleLibrary::PadState::loaded:  text = info.name + "  " + juce::String (info.lengthSeconds, 2) + " s"; break;
-            case SampleLibrary::PadState::missing: text = "brak pliku: " + info.path; break;
+            case SampleLibrary::PadState::missing: text = "file not found: " + info.path; break;
             case SampleLibrary::PadState::error:   text = info.error + ": " + info.name; break;
         }
         sampleName.setText (text.toLowerCase(), juce::dontSendNotification);
@@ -174,7 +174,7 @@ namespace pm::ui
         const int actual = effectiveBus != nullptr ? effectiveBus (assigned) : assigned;
         outHint.setText (actual != assigned ? juce::String::fromUTF8 ("→ main") : juce::String(),
                          juce::dontSendNotification);
-        outHint.setTooltip (juce::String::fromUTF8 ("to wyjście jest wyłączone w DAW-ie (albo multi-out jest wyłączony) - pad gra na main"));
+        outHint.setTooltip (juce::String::fromUTF8 ("this output is disabled in the DAW (or multi-out is off) - the pad plays on main"));
 
         oneShot.setToggleState (s.gate.load() == 0, juce::dontSendNotification);
         gate.setToggleState (s.gate.load() != 0, juce::dontSendNotification);
@@ -195,14 +195,14 @@ namespace pm::ui
         juce::String text;
         bool error = false;
         if (thisPadBusy && st.progress > 0.0f)
-            text = juce::String::fromUTF8 ("wysyłanie ") + juce::String (juce::roundToInt (st.progress * 100.0f)) + " %";
+            text = juce::String::fromUTF8 ("sending ") + juce::String (juce::roundToInt (st.progress * 100.0f)) + " %";
         else if (st.lastPad == pad && st.text.isNotEmpty())
         {
             text = st.text;
             error = st.error;
         }
         else if (const int slot = library.settings (pad).deviceSlot.load(); slot > 0)
-            text = juce::String::fromUTF8 ("w urządzeniu: slot ") + juce::String (slot);
+            text = juce::String::fromUTF8 ("on device: slot ") + juce::String (slot);
 
         if (st.queued > 0)
             text << "  (+" << st.queued << ")";

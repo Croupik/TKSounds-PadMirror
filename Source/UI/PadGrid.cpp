@@ -94,8 +94,8 @@ namespace pm::ui
             case Content::empty:   text = juce::String::fromUTF8 ("—"); break;
             case Content::loading: text = "..."; break;
             case Content::loaded:  text = name.toLowerCase(); break;
-            case Content::missing: text = "brak: " + name.toLowerCase(); break;
-            case Content::error:   text = juce::String::fromUTF8 ("błąd: ") + name.toLowerCase(); break;
+            case Content::missing: text = "missing: " + name.toLowerCase(); break;
+            case Content::error:   text = juce::String::fromUTF8 ("error: ") + name.toLowerCase(); break;
         }
 
         g.setColour (content == Content::missing || content == Content::error ? (lit ? white : orange)

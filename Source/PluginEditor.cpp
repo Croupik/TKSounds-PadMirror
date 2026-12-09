@@ -54,8 +54,8 @@ MirrorPanel::MirrorPanel (PadMirrorProcessor& p)
     fxY.setRange (-24.0, 24.0, 1.0);
     fxY.getProperties().set ("bipolar", true);
     fxY.setDoubleClickReturnValue (true, 0.0);
-    fxX.setTooltip (juce::String::fromUTF8 ("gain wybranego pada (dwuklik = 0 db)"));
-    fxY.setTooltip (juce::String::fromUTF8 ("pitch wybranego pada w półtonach (dwuklik = 0)"));
+    fxX.setTooltip (juce::String::fromUTF8 ("gain of the selected pad (double-click = 0 db)"));
+    fxY.setTooltip (juce::String::fromUTF8 ("pitch of the selected pad in semitones (double-click = 0)"));
     fxX.onValueChange = [this] { library.settings (selectedPad).gainDb = (float) fxX.getValue(); inspector.refresh(); updateKnobLabels(); };
     fxY.onValueChange = [this] { library.settings (selectedPad).pitch = (float) fxY.getValue(); inspector.refresh(); updateKnobLabels(); };
     printLabel (fxXLabel, {}, juce::Justification::centred);
@@ -70,21 +70,21 @@ MirrorPanel::MirrorPanel (PadMirrorProcessor& p)
         auto& gb = groupButtons[(size_t) g];
         gb.setButtonText (letter);
         gb.onClick = [this, g] { selectGroup (g); };
-        gb.setTooltip ("grupa " + letter + juce::String::fromUTF8 (": nuty ") + juce::String (36 + g * 12)
+        gb.setTooltip ("group " + letter + juce::String::fromUTF8 (": notes ") + juce::String (36 + g * 12)
                        + "-" + juce::String (47 + g * 12));
         addAndMakeVisible (gb);
 
         auto& mb = muteButtons[(size_t) g];
         mb.setButtonText ("m");
         mb.setClickingTogglesState (true);
-        mb.setTooltip ("mute " + letter + " (lustro)");
+        mb.setTooltip ("mute " + letter + " (mirror)");
         addAndMakeVisible (mb);
         buttonAttachments.push_back (std::make_unique<ButtonAttachment> (apvts, mute (g), mb));
 
         auto& sb = soloButtons[(size_t) g];
         sb.setButtonText ("s");
         sb.setClickingTogglesState (true);
-        sb.setTooltip ("solo " + letter + " (lustro)");
+        sb.setTooltip ("solo " + letter + " (mirror)");
         addAndMakeVisible (sb);
         buttonAttachments.push_back (std::make_unique<ButtonAttachment> (apvts, solo (g), sb));
     }
@@ -108,14 +108,14 @@ MirrorPanel::MirrorPanel (PadMirrorProcessor& p)
     };
 
     // --- pasek globalny --------------------------------------------------------------------------
-    clockToggle.setTooltip (juce::String::fromUTF8 ("midi clock 24 ppqn + start/stop wg transportu DAW-a (tryb port)"));
-    monitorToggle.setTooltip (juce::String::fromUTF8 ("wycisza lustro - zostaje samo sterowanie urządzeniem"));
-    multiOutToggle.setTooltip (juce::String::fromUTF8 ("wyłączone: wszystkie pady na main"));
-    syncToggle.setTooltip (juce::String::fromUTF8 ("eksperymentalne: co 2 s plugin czyta pady aktywnego projektu urządzenia (sysex).\n"
-                                                   "dźwięk przypisany na urządzeniu pojawia się w lustrze razem z gain / pitch / pan / gate\n"
-                                                   "i przycięciem start / end. wyłącz, gdy używasz narzędzia do sampli w przeglądarce."));
-    autoSendToggle.setTooltip (juce::String::fromUTF8 ("eksperymentalne: plik wczytany na pad (przeciągnięcie, load) od razu idzie"
-                                                       " do urządzenia na ten sam pad - bez klikania send to ep-133."));
+    clockToggle.setTooltip (juce::String::fromUTF8 ("midi clock 24 ppqn + start/stop following the DAW transport (port mode)"));
+    monitorToggle.setTooltip (juce::String::fromUTF8 ("mutes the mirror - only device control remains"));
+    multiOutToggle.setTooltip (juce::String::fromUTF8 ("off: all pads on main"));
+    syncToggle.setTooltip (juce::String::fromUTF8 ("experimental: every 2 s the plugin reads the pads of the device's active project (sysex).\n"
+                                                   "a sound assigned on the device appears in the mirror with its gain / pitch / pan / gate\n"
+                                                   "and start / end trim. turn off while using the browser sample tool."));
+    autoSendToggle.setTooltip (juce::String::fromUTF8 ("experimental: a file loaded onto a pad (drag and drop, load) is sent right away"
+                                                       " to the same pad on the device - no need to click send to ep-133."));
     for (auto* t : { &clockToggle, &monitorToggle, &multiOutToggle, &syncToggle, &autoSendToggle })
         addAndMakeVisible (*t);
     printLabel (syncStatus, {});
@@ -138,17 +138,17 @@ MirrorPanel::MirrorPanel (PadMirrorProcessor& p)
     levelAttachment = std::make_unique<SliderAttachment> (apvts, mirrorLevel, level);
     delay.setTextValueSuffix (" ms");
     level.setTextValueSuffix (" db");
-    delay.setTooltip (juce::String::fromUTF8 ("opóźnienie lustra względem dźwięku z urządzenia (kompensacja)"));
+    delay.setTooltip (juce::String::fromUTF8 ("mirror delay relative to the device audio (compensation)"));
     printLabel (delayLabel, "mirror delay");
     printLabel (levelLabel, "mirror level");
     addAndMakeVisible (delayLabel);
     addAndMakeVisible (levelLabel);
 
     scaleButton.onClick = [this] { if (onScaleButton) onScaleButton(); };
-    scaleButton.setTooltip ("rozmiar okna");
+    scaleButton.setTooltip ("window size");
     addAndMakeVisible (scaleButton);
 
-    helpButton.setTooltip ("instrukcja");
+    helpButton.setTooltip ("help");
     helpButton.onClick = [this] { help.setVisible (! help.isVisible()); help.toFront (false); };
     addAndMakeVisible (helpButton);
     addChildComponent (help);
@@ -355,7 +355,7 @@ void MirrorPanel::updateKnobLabels()
 
 void MirrorPanel::chooseFile (int pad)
 {
-    chooser = std::make_unique<juce::FileChooser> ("sampel dla pada", juce::File(), "*.wav;*.aif;*.aiff;*.flac");
+    chooser = std::make_unique<juce::FileChooser> ("sample for pad", juce::File(), "*.wav;*.aif;*.aiff;*.flac");
     chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
                           [this, pad] (const juce::FileChooser& fc)
                           {

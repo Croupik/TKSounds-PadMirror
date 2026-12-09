@@ -1,277 +1,291 @@
 # TKSounds PadMirror
 
-Instrument VST3 (na macOS także AU) dla samplera Teenage Engineering EP-133 K.O. II. Robi dwie rzeczy naraz:
+*English | [Polski](README.pl.md)*
 
-1. **Sterowanie** – nuty, CC, MIDI clock i start/stop idą z toru DAW-a do urządzenia; pady i pattern urządzenia
-   grają z powrotem lustro (urządzenie z systemem 2.6+).
-2. **Lustro** – plugin sam gra te same sample co urządzenie, każdy pad na wybranym wyjściu (główne stereo + 16 stereo),
-   żeby kick, snare itd. trafiły w DAW-ie na osobne kanały miksera. Urządzenie ma tylko jedno wyjście stereo.
+A VST3 instrument (plus AU on macOS) for the Teenage Engineering EP-133 K.O. II sampler. It does two things at once:
 
-Plugin działa też bez podłączonego urządzenia (wtedy tylko lustro). Interfejs jest własnym projektem PadMirror,
-bez logo i nazw producenta urządzenia.
+1. **Control**: notes, CC, MIDI clock and start/stop go from the DAW track to the device; the device pads and
+   recorded patterns play the mirror back (device OS 2.6+).
+2. **Mirror**: the plugin plays the same samples as the device itself, each pad on its own output (main stereo + 16 stereo),
+   so kick, snare etc. land on separate mixer channels in the DAW. The device itself has only one stereo output.
 
-## Budowanie
+On top of that it can exchange samples with the device over USB (experimental):
 
-Wymagania: CMake 3.22+, kompilator C++17, JUCE 9 (lokalnie w `C:\JUCE` / `~/JUCE`; jeśli go tam nie ma, CMake
-pobierze JUCE przez FetchContent – inna ścieżka: `-DPADMIRROR_JUCE_DIR=...`).
+- **send to ep-133 / auto send**: a file dropped on a pad goes to a free slot on the device and is assigned to the same pad,
+- **sync from ep-133**: a sound you assign to a pad on the device shows up in the plugin by itself.
 
-**Windows (Visual Studio 2026)** – w PowerShell w tym folderze:
+The plugin also works without the device connected (mirror only). The interface is PadMirror's own design, with no
+logos or names of the device maker.
+
+## Building
+
+Requirements: CMake 3.22+, a C++17 compiler, JUCE 9 (locally in `C:\JUCE` / `~/JUCE`; if it is not there, CMake
+fetches JUCE with FetchContent; another path: `-DPADMIRROR_JUCE_DIR=...`).
+
+**Windows (Visual Studio 2026)**, in PowerShell in this folder:
 
 ```powershell
 .\build.ps1
 ```
 
-Skrypt konfiguruje `build\`, buduje VST3, Standalone i testy, a potem uruchamia testy. Wyniki:
+The script configures `build\`, builds the VST3, the Standalone app and the tests, then runs the tests. Results:
 
 - `build\PadMirror_artefacts\Release\VST3\TKSounds PadMirror.vst3`
 - `build\PadMirror_artefacts\Release\Standalone\TKSounds PadMirror.exe`
 
-Ręcznie: `cmake -S . -B build -G "Visual Studio 18 2026" -A x64`, potem
+Manually: `cmake -S . -B build -G "Visual Studio 18 2026" -A x64`, then
 `cmake --build build --config Release --target PadMirror_VST3 PadMirror_Standalone PadMirrorTests`.
 
 **macOS:** `cmake -S . -B build -G Xcode && cmake --build build --config Release` (VST3, AU, Standalone; universal).
 
-**Testy:** `build\PadMirrorTests_artefacts\Release\PadMirrorTests.exe` (albo `ctest -C Release` w `build`).
-Sprawdzają mapowanie pad → nuta, generowanie clocka (także prawdziwy wątek zegara: odstępy i odchyłki taktów),
-kolejkę MIDI, routing wyjść, mute / solo, opóźnienie lustra, gate, pitch i zapis / odczyt stanu z brakującym plikiem.
+**Tests:** `build\PadMirrorTests_artefacts\Release\PadMirrorTests.exe` (or `ctest -C Release` in `build`).
+They cover the pad → note map, clock generation (including the real clock thread: tick spacing and jitter),
+the MIDI queue, output routing, mute / solo, mirror delay, gate, pitch, state save / load with a missing file,
+and the SysEx framing used for sample transfer.
 
-**Instalacja do systemu:** skopiuj `TKSounds PadMirror.vst3` do `C:\Program Files\Common Files\VST3`
-(wymaga uprawnień administratora) albo w FL Studio dodaj folder `build\PadMirror_artefacts\Release\VST3`
-w *Options › Manage plugins* i kliknij *Find plugins*.
+**Installing:** copy `TKSounds PadMirror.vst3` to `C:\Program Files\Common Files\VST3`
+(needs administrator rights), or in FL Studio add the folder `build\PadMirror_artefacts\Release\VST3`
+under *Options › Manage plugins* and click *Find plugins*.
 
-## Mapowanie MIDI (wg instrukcji urządzenia)
+## MIDI map (from the device manual)
 
-| grupa | nuty | kolejność w grupie |
+| group | notes | order within the group |
 |---|---|---|
 | A | 36–47 | `.`, `0`, `ENTER`, `1` … `9` |
-| B | 48–59 | jw. |
-| C | 60–71 | jw. |
-| D | 72–83 | jw. |
+| B | 48–59 | same |
+| C | 60–71 | same |
+| D | 72–83 | same |
 
-CC przekazywane z toru do urządzenia (np. 1 vibrato, 64 sustain). Program change nie jest przekazywany.
+CC messages are passed from the track to the device (e.g. 1 vibrato, 64 sustain). Program change is not passed on.
 
 ## FL Studio
 
-### Wyjście MIDI do urządzenia
+### MIDI output to the device
 
-Okno pluginu, sekcja *device*, pole **midi out**:
+Plugin window, *device* section, **midi out** field:
 
-- **port** (zalecane) – plugin sam otwiera port USB MIDI urządzenia. Lista *port* ma pozycję *auto* (wykrycie po
-  nazwie). Na Windows port MIDI zwykle może mieć otwarty tylko jeden program, dlatego w FL Studio wyłącz ten port
-  jako wyjście: *Options › MIDI settings › Output* – zaznacz urządzenie i upewnij się, że **nie** jest włączone.
-  Gdy port jest zajęty, wyświetlacz pokazuje `DEV: PORT BUSY!`, a pod listą jest opis, co zrobić.
-- **host** – MIDI wychodzi z pluginu do FL Studio (port wybierasz wtedy w FL: *Options › MIDI settings › Output*
-  i numer portu w ustawieniach wrappera pluginu). Uwaga: format VST3 nie przenosi komunikatów zegara,
-  więc w tym trybie **clock nie działa** – nuty i CC tak.
-- **off** – samo lustro.
+- **port** (recommended): the plugin opens the device's USB MIDI port itself. The *port* list has an *auto* entry
+  (detection by name). On Windows a MIDI port can usually be opened by one program only, so disable that port
+  as an output in FL Studio: *Options › MIDI settings › Output*, select the device and make sure it is **not** enabled.
+  When the port is busy, the display shows `DEV: PORT BUSY!` and the panel explains what to do.
+- **host**: MIDI goes from the plugin to FL Studio (choose the port in FL: *Options › MIDI settings › Output*
+  and the port number in the plugin wrapper settings). Note: the VST3 format does not carry clock messages,
+  so in this mode **clock does not work**; notes and CC do.
+- **off**: mirror only.
 
-Kanał MIDI (**ch**) musi się zgadzać z kanałem ustawionym w urządzeniu.
+The MIDI channel (**ch**) must match the channel set on the device.
 
-### Multi-out (osobne kanały miksera)
+### Multi-out (separate mixer channels)
 
-1. W oknie pluginu zostaw włączone **multi-out** (pasek na dole). Domyślnie grupa A → out 1, B → out 2,
-   C → out 3, D → out 4; dla każdego pada zmienisz to w sekcji *pad › out* (main, out 1–16).
-2. W FL Studio otwórz ustawienia wrappera pluginu (ikona koła zębatego w lewym górnym rogu okna) → zakładka
-   **Processing** → **Auto map outputs**. FL przypisze kolejne wyjścia pluginu do wolnych kanałów miksera.
-   Ręcznie: w tej samej zakładce w części *Connections* wybierz kanał miksera dla każdego wyjścia.
-3. Wyjście 1 pluginu w FL to *main*, wyjście 2 to *out 1* itd.
+1. Leave **multi-out** on in the plugin window (bottom bar). By default group A → out 1, B → out 2,
+   C → out 3, D → out 4; change it per pad in *pad › out* (main, out 1–16).
+2. In FL Studio open the plugin wrapper settings (gear icon, top left of the plugin window) → **Processing** tab
+   → **Auto map outputs**. FL assigns the plugin outputs to free mixer channels.
+   Manually: in the same tab, under *Connections*, pick a mixer channel for each output.
+3. Plugin output 1 in FL is *main*, output 2 is *out 1*, and so on.
 
-Jeśli DAW nie włączył jakiegoś wyjścia, pad przypisany do niego gra na *main* (w oknie pluginu widać wtedy
-`main` na padzie i `→ main` przy polu *out*) – nic nie ginie po cichu.
+If the DAW has not enabled an output, a pad assigned to it plays on *main* (the plugin window then shows
+`main` on the pad and `→ main` next to the *out* field), so nothing goes silent.
 
-## Reaper (multi-out i MIDI)
+## Reaper (multi-out and MIDI)
 
-- Wstaw plugin przez *Insert › Virtual instrument on new track…*. Reaper zapyta, czy zbudować routing
-  wielokanałowy dla wyjść instrumentu – zatwierdź: dostaniesz osobną ścieżkę dla każdego wyjścia
-  (main, out 1 … out 16). Ręcznie: przycisk *I/O / Route* ścieżki z pluginem → liczba kanałów ścieżki 34,
-  a na ścieżkach podrzędnych *receive* z par kanałów 3/4 (out 1), 5/6 (out 2) itd.
-- Port MIDI urządzenia: w *Options › Preferences › Audio › MIDI Devices* ustaw wyjście urządzenia jako
-  wyłączone (*Disabled*), żeby plugin mógł je otworzyć w trybie **port**. W trybie **host** zostaw je włączone
-  i ustaw wyjście MIDI ścieżki (*Route › MIDI hardware output*) na urządzenie.
+- Insert the plugin with *Insert › Virtual instrument on new track…*. Reaper asks whether to build multichannel
+  routing for the instrument outputs; accept it and you get a track per output
+  (main, out 1 … out 16). Manually: the *I/O / Route* button of the plugin track → 34 track channels,
+  and on the child tracks a *receive* from channel pairs 3/4 (out 1), 5/6 (out 2) and so on.
+- Device MIDI port: in *Options › Preferences › Audio › MIDI Devices* set the device output to
+  *Disabled* so the plugin can open it in **port** mode. In **host** mode leave it enabled
+  and set the track's MIDI output (*Route › MIDI hardware output*) to the device.
 
 ## LUNA (multi-out)
 
-- Dodaj plugin na ścieżkę instrumentu. Dodatkowe wyjścia dodajesz z okna pluginu albo prawym klikiem
-  (Ctrl + klik) na nazwie kanału w mikserze LUNA – każde wyjście staje się osobną ścieżką
-  ([pomoc UA](https://help.uaudio.com/hc/en-us/articles/30088622351636-Using-Multi-Output-Plug-Ins-in-LUNA)).
-- Usunięcie głównej ścieżki instrumentu usuwa też ścieżki jego wyjść.
-- Port MIDI: jeśli LUNA ma otwarte wyjście MIDI urządzenia, użyj w pluginie trybu **host** albo wyłącz
-  to urządzenie w ustawieniach MIDI LUNA, żeby tryb **port** (z zegarem) mógł go otworzyć.
+- Add the plugin on an instrument track. Add extra outputs from the plugin window or by right-clicking
+  (Ctrl + click) the channel name in the LUNA mixer; each output becomes its own track
+  ([UA help](https://help.uaudio.com/hc/en-us/articles/30088622351636-Using-Multi-Output-Plug-Ins-in-LUNA)).
+- Deleting the main instrument track also deletes its output tracks.
+- MIDI port: if LUNA has the device's MIDI output open, use **host** mode in the plugin or disable the
+  device in LUNA's MIDI settings so **port** mode (with clock) can open it.
 
-## Sterowanie z urządzenia (urządzenie -> plugin / DAW)
+## Controlling from the device (device → plugin / DAW)
 
-Sprawdzone na sprzęcie (Windows, FL Studio otwarte w tle): urządzenie wysyła przez USB **nuty padów i nagranego
-patternu** (np. pad grupy C = nuta 60, kanał 1) oraz **start / stop**. **Nie wysyła** zmiany grupy, gałek dźwięku
-ani przycisku record – tego żaden plugin nie odczyta.
+Tested on hardware (Windows, FL Studio open in the background): over USB the device sends **the notes of the pads and of
+the recorded pattern** (e.g. a group C pad = note 60, channel 1) plus **start / stop**. It does **not** send group changes,
+sound knobs or the record button, so no plugin can read those.
 
-- **Pady i pattern urządzenia grają lustro** (tryb *port* albo *host*): plugin sam otwiera wejście MIDI urządzenia
-  (Windows MIDI Services pozwala dzielić port z FL). Pad w oknie miga, a okno przechodzi na grupę, z której grasz
-  (po dwóch uderzeniach z tej samej grupy – pattern z kilku grup nie skacze po oknie).
-- **System 2.6 i nowszy** (sprawdzone po aktualizacji i resecie): pattern wysyła **nuty z mapy padów na kanale 1**
-  (A „.” = 36 …), tak jak pady grane na żywo – plugin rozpoznaje pady bez żadnych ustawień.
-  Pad z własnym kanałem w 2.6 odbiera tylko na tym kanale, więc nie przypisuj padom kanałów. Przyciski funkcyjne,
-  gałki i zmiana grupy nadal nie wysyłają MIDI. Otwarte narzędzie aktualizacji w przeglądarce odpytuje urządzenie
-  przez SysEx – plugin te komunikaty pomija.
-- **System 2.5 i starszy**: pattern wysyłał każdy krok jako nutę 60 na kanale pada – plugin tego nie obsługuje,
-  zaktualizuj urządzenie do 2.6.
-- **Nagrywanie nut z urządzenia w FL**: wejście „EP-133” w *Options › MIDI settings* włączone i skierowane na kanał
-  pluginu. Nuty, które przyszły z urządzenia i wracają przez FL, plugin rozpoznaje (ta sama nuta do 300 ms) i nie
-  odsyła ich do urządzenia – nic nie gra podwójnie. Nagrane w piano rollu nuty później grają urządzenie normalnie.
-- **Play / record na urządzeniu → FL**: plugin nie może sterować transportem DAW-a, więc robi to skrypt FL
-  `Tools/FL/TKSounds EP-133/device_TKSounds_EP133.py` (folder kopiujesz do
-  `Dokumenty\Image-Line\FL Studio\Settings\Hardware`, w *MIDI settings* wejście EP-133 → *Controller type*
-  „TKSounds EP-133”). Start / continue z urządzenia włącza nagrywanie i odtwarzanie w FL, stop zatrzymuje.
-  Urządzenie musi wtedy **wysyłać** zegar (SHIFT + ERASE → **102**), a w pluginie wyłącz **clock**.
-- Dwa sposoby pracy:
-  - **FL prowadzi** (urządzenie 101 = odbiór zegara, plugin *clock* włączony): Play w FL startuje urządzenie.
-  - **urządzenie prowadzi** (102 = wysyłanie, plugin *clock* wyłączony, skrypt FL): Play na urządzeniu startuje FL.
-  Przy zegarze 100 (wyłączony, domyślnie) urządzenie ani nie rusza od startu z FL, ani FL od urządzenia.
+- **The device pads and pattern play the mirror** (*port* or *host* mode): the plugin opens the device's MIDI input
+  itself (Windows MIDI Services lets it share the port with FL). The pad flashes in the window, and the window jumps to the
+  group you are playing (after two hits from the same group, so a pattern across several groups does not make it jump around).
+- **OS 2.6 and later** (tested after updating and resetting): the pattern sends **notes from the pad map on channel 1**
+  (A "." = 36 …), the same as pads played live, so the plugin recognises the pads with no setup.
+  On 2.6 a pad with its own channel only listens on that channel, so do not assign channels to pads. Function buttons,
+  knobs and group changes still send no MIDI. The update tool open in a browser polls the device over SysEx;
+  the plugin ignores those messages.
+- **OS 2.5 and earlier**: the pattern sent every step as note 60 on the pad's channel; the plugin does not support that,
+  so update the device to 2.6.
+- **Recording device notes in FL**: the "EP-133" input in *Options › MIDI settings* enabled and routed to the plugin's
+  channel. The plugin recognises notes that came from the device and return through FL (same note within 300 ms) and does
+  not send them back to the device, so nothing plays twice. Notes recorded in the piano roll play the device normally later.
+- **Play / record on the device → FL**: a plugin cannot control the DAW transport, so an FL script does it:
+  `Tools/FL/TKSounds EP-133/device_TKSounds_EP133.py` (copy the folder to
+  `Documents\Image-Line\FL Studio\Settings\Hardware`, then in *MIDI settings* set the EP-133 input's *Controller type* to
+  "TKSounds EP-133"). Start / continue from the device starts recording and playback in FL, stop stops it.
+  The device must then **send** clock (SHIFT + ERASE → **102**), and **clock** must be off in the plugin.
+- Two ways to work:
+  - **FL leads** (device 101 = receive clock, plugin *clock* on): Play in FL starts the device.
+  - **the device leads** (102 = send, plugin *clock* off, FL script): Play on the device starts FL.
+  With clock 100 (off, the default) the device does not start from FL, and FL does not start from the device.
 
-### Diagnoza na sprzęcie
+### Hardware diagnostics
 
-`build\PadMirrorProbe_artefacts\Release\PadMirrorProbe.exe` (budowane przez CMake, target `PadMirrorProbe`):
-`listen 60` – co przychodzi z urządzenia; `notes` – wysyła nuty na kanałach 1–16 i mierzy dźwięk z wejścia
-USB audio urządzenia; `clock` – start + zegar 4 s; `pad <nuta>` – jedno uderzenie + pomiar.
-SysEx (wgrywanie sampli): `ep-info` (tylko odczyt: aktywny projekt, zajęte sloty), `ep-meta <fid>`,
-`ep-upload <wav|tone> <slot>` (tylko do wolnego slotu), `ep-assign <pad 0–47> <slot>`, `ep-play <slot>`,
-`ep-pad <plik.wav> <pad>` (cała ścieżka pluginu na tonie testowym), `ep-delete-test <slot>` (usuwa tylko ton testowy), `ep-pads` (sloty 48 padów aktywnego projektu), `ep-get <slot> <plik.wav>` (pobranie sampla), `ep-events <s>` (nasłuch zdarzeń).
+`build\PadMirrorProbe_artefacts\Release\PadMirrorProbe.exe` (built by CMake, target `PadMirrorProbe`; its console output is in Polish):
+`listen 60`: what comes from the device; `notes`: sends notes on channels 1–16 and measures the sound from the device's
+USB audio input; `clock`: start + 4 s of clock; `pad <note>`: one hit + measurement.
+SysEx (sample transfer): `ep-info` (read only: active project, used slots), `ep-meta <fid>`,
+`ep-upload <wav|tone> <slot>` (free slots only), `ep-assign <pad 0–47> <slot>`, `ep-play <slot>`,
+`ep-pad <file.wav> <pad>` (the full plugin path with a test tone), `ep-delete-test <slot> [name]` (deletes only a test tone
+or a slot with the given name), `ep-pads` (slots of the 48 pads in the active project), `ep-get <slot> <file.wav>` (download
+a sample), `ep-unnamed` (slots without a name), `ep-events <s>` (listen for events).
 
-## Clock, transport i opóźnienie (każdy DAW)
+## Clock, transport and latency (any DAW)
 
-### Clock i transport
+### Clock and transport
 
-Przełącznik **clock** (pasek na dole) wysyła MIDI clock 24 PPQN oraz start/stop zgodnie z tempem i transportem
-FL Studio. Zegar idzie z osobnego wątku o wysokim priorytecie (nie blokuje audio), w trybie *port*.
-Start jest wysyłany tuż przed pierwszym taktem zegara. Gdy FL przestaje grać (albo przestaje przetwarzać
-dźwięk), plugin wysyła stop.
+The **clock** switch (bottom bar) sends 24 PPQN MIDI clock plus start/stop following the DAW tempo and transport,
+in *port* mode. The clock runs on its own high-priority thread (it never blocks audio).
+Start is sent right before the first clock tick. When the DAW stops playing (or stops processing
+audio), the plugin sends stop.
 
-### Kompensacja opóźnienia
+### Latency compensation
 
-Dźwięk z urządzenia wraca do DAW-a później niż gra lustro (MIDI → urządzenie → USB audio → DAW).
-Ustaw **mirror delay** (0–500 ms) tak, żeby lustro pokrywało się z nagranym urządzeniem: nagraj krótki rytm
-z obu źródeł i przesuwaj suwak, aż transjenty się pokryją (opóźnienie jest liczone co do próbki).
+The device's audio comes back to the DAW later than the mirror plays (MIDI → device → USB audio → DAW).
+Set **mirror delay** (0–500 ms) so the mirror lines up with the recorded device: record a short rhythm
+from both sources and move the slider until the transients line up (the delay is sample accurate).
 
-**monitor device** wycisza lustro (zostaje tylko sterowanie) – przydatne do porównania z oryginałem.
-**m / s** pod grupami to mute / solo grup w lustrze.
+**monitor device** mutes the mirror (control only), handy for comparing with the original.
+**m / s** under the groups are group mute / solo in the mirror.
 
-### Gałki gain / pitch
+### Gain / pitch knobs
 
-Dwa duże pokrętła po lewej to **gain** i **pitch** (półtony) wybranego pada w lustrze – te same wartości co
-suwaki w sekcji *pad* (dwuklik = 0). Są ustawieniem pada (zapisywanym w sesji), nie parametrem automatyki.
-Gałki urządzenia nie wysyłają MIDI, więc ich nie odczytamy – jeśli pad ma brzmieć jak w urządzeniu, ustaw go tak samo.
+The two big knobs on the left are **gain** and **pitch** (semitones) of the selected pad in the mirror, the same values as
+the sliders in the *pad* section (double-click = 0). They are pad settings (saved in the session), not automation parameters.
+The device knobs send no MIDI, so they cannot be read; if a pad should sound as on the device, set it the same way.
 
-Panel **device** ma linię `in:` z ostatnimi komunikatami z urządzenia (np. `note 036 v100 ch01`). Jeśli wejście
-urządzenia jest zajęte przez DAW, panel pokaże komunikat: wyłącz wejście urządzenia w ustawieniach MIDI DAW-a.
-## Ustawienia urządzenia
+The **device** panel has an `in:` line with the last messages from the device (e.g. `note 036 v100 ch01`). If the device
+input is taken by the DAW, the panel tells you to disable the device input in the DAW's MIDI settings.
 
-Według oficjalnego przewodnika (sekcja SYSTEM): ustawienia systemowe otwiera **SHIFT + ERASE**, a parametry
-wybiera się kodami liczbowymi. MIDI clock: **100** = wyłączony (domyślnie), **101** = tylko odbiór,
-**102** = tylko wysyłanie – dla PadMirror ustaw **101** (odbiór), a gdy Play na urządzeniu ma startować FL – **102** (patrz „Sterowanie z urządzenia”). Kanał MIDI ustaw zgodnie z sekcją MIDI
-przewodnika (taki sam jak pole **ch** w pluginie). Sprawdź przewodnik dla swojej wersji firmware:
-<https://teenage.engineering/guides/ep-133/system>.
+## Device settings
 
-## Nagrywanie urządzenia przez USB audio
+From the official guide (SYSTEM section): **SHIFT + ERASE** opens the system settings, and parameters are
+chosen with number codes. MIDI clock: **100** = off (default), **101** = receive only,
+**102** = send only. For PadMirror set **101** (receive), or **102** when Play on the device should start FL
+(see "Controlling from the device"). Set the MIDI channel as in the MIDI section of the guide (the same as the **ch** field
+in the plugin). Check the guide for your firmware version: <https://teenage.engineering/guides/ep-133/system>.
 
-Od firmware 2.5 urządzenie działa jako zgodny z klasą interfejs USB audio (stereo). W FL Studio:
+## Recording the device over USB audio
 
-1. *Options › Audio settings*: jeśli używasz interfejsu audio (np. Focusrite) z ASIO, FL może korzystać tylko
-   z jednego sterownika naraz – do nagrywania urządzenia przez USB wybierz **FL Studio ASIO** (pozwala
-   łączyć wejście urządzenia z wyjściem innej karty) albo nagrywaj przez wyjście analogowe urządzenia
-   do interfejsu.
-2. Na wolnym kanale miksera wybierz wejście urządzenia (*Input* w prawym górnym rogu miksera), uzbrój nagrywanie.
-3. Ustaw **mirror delay**, żeby lustro pokrywało się z nagraniem (patrz wyżej).
+Since firmware 2.5 the device works as a class-compliant USB audio interface (stereo). In FL Studio:
 
-## Sample w lustrze
+1. *Options › Audio settings*: if you use an audio interface (e.g. Focusrite) with ASIO, FL can use only one
+   driver at a time. To record the device over USB pick **FL Studio ASIO** (it can combine the device input with
+   another card's output), or record the device's analog output through your interface.
+2. On a free mixer channel pick the device input (*Input* at the top right of the mixer) and arm recording.
+3. Set **mirror delay** so the mirror lines up with the recording (see above).
 
-- Przeciągnij plik WAV / AIFF / FLAC na pad (pad podświetla się konturem) albo kliknij dwukrotnie pad
-  (wybór pliku), albo *load* w sekcji *pad*. Prawy klik: menu (load, clear, send to ep-133).
-- Ustawienia pada: gain, pan, pitch (półtony), one-shot / gate, wyjście, **character** (off / 46.9k / 32k / 26.3k –
-  przeliczenie do natywnych częstotliwości urządzenia 46 875 / 32 000 / 26 250 Hz, 16 bit, prosta interpolacja).
-- Ponowne uderzenie pada ucisza jego poprzedni dźwięk (jak w urządzeniu).
-- W stanie sesji zapisują się ścieżki plików i wszystkie ustawienia. Brakujący plik nie psuje sesji:
-  pad pokazuje `brak: …`, a ścieżka zostaje zapisana dalej.
+## Samples in the mirror
 
-## Struktura
+- Drag a WAV / AIFF / FLAC file onto a pad (the pad gets an outline), double-click the pad (file chooser),
+  or use *load* in the *pad* section. Right-click: menu (load, clear, send to ep-133).
+- Pad settings: gain, pan, pitch (semitones), one-shot / gate, output, **character** (off / 46.9k / 32k / 26.3k:
+  resampling to the device's native rates of 46 875 / 32 000 / 26 250 Hz, 16 bit, simple interpolation).
+- Hitting a pad again chokes its previous sound (as on the device).
+- The session state stores file paths and all settings. A missing file does not break the session:
+  the pad shows `missing: …` and the path stays saved.
+
+## Getting sounds from the device: sync from ep-133 (experimental)
+
+The **sync from ep-133** switch (bottom bar, on by default): every ~2 s the plugin reads, over SysEx, the assignments of the
+48 pads in the device's **active project** (about 0.3 s for all of them). When you assign a different sound to a pad on the
+device or change its settings, the mirror updates by itself:
+
+- the sample is downloaded from its slot (about 0.25 s per second of audio) into the cache
+  `%APPDATA%\TKSounds\PadMirror\DeviceSamples` (WAV with the pad's start / end trim; the file name holds the slot, checksum
+  and trim, so the same sound is never downloaded twice),
+- gain (`sound.amplitude`, curve measured on 2.5.1), pitch, pan and one-shot / gate (`playmode` "key" = gate) go to the
+  pad settings in the mirror; character = off (the sample is already in the device format),
+- a pad cleared on the device clears the mirror, but only if the mirror was playing a sound from the device; a file loaded
+  locally onto a pad that is empty on the device stays,
+- on the first read (when a session opens) pads that already come from the same slot keep the settings from the window,
+- switching project on the device = the whole mirror follows the new project.
+
+A local change in the window (knobs, file) does not go back to the device until you use *send to ep-133* (or auto send);
+the next change of that pad on the device overwrites the mirror. Next to the switch: the project and the number of pads
+with sound, or an error (e.g. no device, retried every 5 s). Turn sync off while you use the browser sample tool
+(the device handles one such session at a time). Not synced: envelope (attack / release), time stretch, loops, effects,
+mute groups.
+
+## Sending samples to the device (experimental)
+
+**send to ep-133** in the *pad* section (or right-click a pad: *send to ep-133*, *send all loaded pads to ep-133*)
+uploads the pad's file to the device and assigns it to **the same pad in the device's active project**, so the mirror
+and the device play the same sample.
+
+The **auto send** switch (bottom bar, on by default): every file loaded onto a pad in the window (drag and drop, *load*)
+goes to the device by itself. Not sent: pads restored when a session opens, samples downloaded from the device (sync),
+and files that failed to load. Several files at once go into a queue.
+
+- The file is converted to mono 46 875 Hz 16 bit (the device stores samples in this format anyway), max. 120 s.
+- Sample name on the device: max. 16 characters (OS 2.6 rejects longer ones with "invalid length"); `_` / `-` become spaces,
+  and short all-caps pack prefixes (e.g. "TRKTRN_MMV_" from Splice) are dropped. If the name is still rejected,
+  the sample is named "slot N" and is assigned to the pad anyway.
+  Sending takes about 3 s per 1 s of audio; progress and result are shown under the button.
+- Slot: the first free one (1–999). Sending a pad again overwrites only its previous slot, and only if that slot still
+  holds a sample with the same name; the plugin never overwrites other samples and never deletes anything.
+- After a successful upload the pad remembers the slot number and the mirror switches to *character 46.9k*
+  (the same rate as on the device). The pad's sound settings on the device (pitch, level…) stay at their defaults.
+- Works in *port* and *host* modes (the plugin briefly opens its own MIDI ports to the device). Close the official
+  browser sample tool meanwhile; the device handles only one such session at a time.
+- If the device reports a firmware error, the plugin stops the queue and asks you to power-cycle the device.
+
+The protocol (the "file system" SysEx used by the official tool) is not documented by the manufacturer. The implementation
+follows community documentation: [kmorrill/ep-series-sysex](https://github.com/kmorrill/ep-series-sysex) (MIT) and
+[ZacharySBrown/ep133-ppak](https://github.com/ZacharySBrown/ep133-ppak) (MIT), both tested on OS 2.5.1.
+On OS 2.6 it was tested here on hardware (2026-12-09): reading the sample list and the active project, uploading to a free
+slot, assigning to a pad (`sym` metadata), playback (USB audio measurement), downloading and pad sync. Code:
+`Source/Core/EpSysex.*` (frames, packed7, tests in `Tests/EpSysexTests.cpp`), `Source/Device/EpFileClient.*` (session),
+`EpAudio.*` (conversion), `DeviceLink.*` (background queue and sync).
+
+## Project structure
 
 ```
 Source/
-  Core/          czysta logika (testowana): PadMap, OutputRouting, ClockMath (harmonogram zegara),
-                 ShortMidiQueue (kolejka bez blokad), TransportSnapshot (seqlock), EpSysex (protokół SysEx)
-  Midi/          MidiBridge (port, wykrywanie, komunikaty), ClockSender (wątek zegara), PreciseTime
-  Sampler/       SampleData (dekodowanie, wersje "charakteru"), SampleLibrary (ładowanie w tle, wymiana
-                 między wątkami, stan), MirrorSampler (silnik głosów, routing, opóźnienie)
-  Device/        wgrywanie sampli przez SysEx: EpFileClient, EpAudio, DeviceLink (protokół: Core/EpSysex)
-  UI/            MirrorLookAndFeel, PixelDisplay, PadGrid, PadInspector, DevicePanel, HelpOverlay (instrukcja ?)
+  Core/          pure logic (tested): PadMap, OutputRouting, ClockMath (clock schedule),
+                 ShortMidiQueue (lock-free queue), TransportSnapshot (seqlock), EpSysex (SysEx protocol)
+  Midi/          MidiBridge (port, detection, messages), ClockSender (clock thread), PreciseTime
+  Sampler/       SampleData (decoding, "character" versions), SampleLibrary (background loading, swapping
+                 between threads, state), MirrorSampler (voice engine, routing, delay)
+  Device/        sample transfer over SysEx: EpFileClient, EpAudio, DeviceLink (protocol: Core/EpSysex)
+  UI/            MirrorLookAndFeel, PixelDisplay, PadGrid, PadInspector, DevicePanel, HelpOverlay (the ? help)
   PluginProcessor / PluginEditor / Parameters
-Tests/           testy jednostkowe (juce::UnitTest)
-Tools/capture_window.ps1   zrzut okna Standalone do PNG
-Tools/midi_monitor.ps1     zapis MIDI z urządzenia do pliku (winmm)
-Tools/Probe/               PadMirrorProbe - test urządzenia na sprzęcie (MIDI + pomiar USB audio)
-Tools/FL/                  skrypt kontrolera FL Studio (play / record z urządzenia)
+Tests/           unit tests (juce::UnitTest)
+Tools/capture_window.ps1   screenshot of the Standalone window to PNG
+Tools/midi_monitor.ps1     log MIDI from the device to a file (winmm)
+Tools/Probe/               PadMirrorProbe - hardware test tool (MIDI + USB audio measurement)
+Tools/FL/                  FL Studio controller script (play / record from the device)
 ```
 
-Wątek audio nie alokuje i nie blokuje: MIDI do portu idzie przez kolejkę bez blokad do wątku zegara, transport
-przez seqlock, sample są podmieniane atomowo i zwalniane na wątku wiadomości po czasie karencji.
+The audio thread never allocates or blocks: MIDI to the port goes through a lock-free queue to the clock thread,
+the transport through a seqlock, and samples are swapped atomically and freed on the message thread after a grace period.
+Source code comments are in Polish.
 
-## Pobieranie dźwięków z urządzenia – sync from ep-133 (eksperymentalne)
+## License
 
-Przełącznik **sync from ep-133** (dół okna, domyślnie włączony): co ~2 s plugin czyta przez SysEx przypisania 48 padów
-**aktywnego projektu** urządzenia (ok. 0,3 s na wszystkie). Gdy na urządzeniu przypiszesz padowi inny dźwięk albo zmienisz
-jego ustawienia, lustro samo się aktualizuje:
+TKSounds PadMirror is free software under the **GNU Affero General Public License v3.0** (see `LICENSE`).
+You may download, use, modify and redistribute it; modified versions must be distributed under the same license, with
+source code. AGPLv3 follows from JUCE: the JUCE modules are available as open source under AGPLv3 (or under the
+commercial JUCE licence).
 
-- sampel ze slotu jest pobierany (ok. 0,25 s na sekundę dźwięku) do pamięci podręcznej
-  `%APPDATA%\TKSounds\PadMirror\DeviceSamples` (WAV z przycięciem start / end z pada; w nazwie slot, suma kontrolna
-  i przycięcie, więc ten sam dźwięk nie jest pobierany drugi raz),
-- gain (`sound.amplitude`, krzywa zmierzona na 2.5.1), pitch, pan i one-shot / gate (`playmode` „key” = gate) przechodzą
-  do ustawień pada w lustrze; character = off (sampel jest już w formacie urządzenia),
-- pad wyczyszczony na urządzeniu czyści lustro – tylko jeśli lustro grało dźwięk z urządzenia; plik wczytany lokalnie
-  na pad pusty w urządzeniu zostaje,
-- przy pierwszym odczycie (otwarcie sesji) pady, które w lustrze już pochodzą z tego samego slotu, zostają z ustawieniami z okna,
-- zmiana projektu na urządzeniu = całe lustro według nowego projektu.
-
-Lokalna zmiana w oknie (gałki, plik) nie wraca do urządzenia, dopóki nie użyjesz *send to ep-133*; następna zmiana tego pada
-na urządzeniu nadpisze lustro. Pod przełącznikiem: projekt i liczba padów z dźwiękiem albo błąd (np. brak urządzenia –
-ponowienie co 5 s). Przy pracy z narzędziem do sampli w przeglądarce wyłącz sync (urządzenie obsługuje jedną sesję naraz).
-Nie synchronizujemy: obwiedni (attack / release), time stretch, pętli, efektów, mute grup.
-## Wgrywanie sampli do urządzenia (eksperymentalne)
-
-**send to ep-133** w sekcji *pad* (albo prawy klik na padzie: *send to ep-133*, *send all loaded pads to ep-133*)
-wgrywa plik pada do urządzenia i przypisuje go do **tego samego pada w aktywnym projekcie** urządzenia – lustro
-i urządzenie grają wtedy ten sam sampel.
-
-Przełącznik **auto send** (dół okna, domyślnie włączony): każdy plik wczytany na pad w oknie (przeciągnięcie, *load*)
-idzie do urządzenia sam, bez klikania. Nie są wysyłane: pady przywrócone przy otwarciu sesji, sample pobrane z urządzenia
-(sync) ani pliki, których nie udało się wczytać. Kilka plików naraz trafia do kolejki.
-
-- Plik jest zamieniany na mono 46 875 Hz 16 bit (urządzenie i tak przechowuje sample w tym formacie), maks. 120 s.
-- Nazwa sampla w urządzeniu: maks. 16 znaków (OS 2.6 odrzuca dłuższe komunikatem „invalid length”); `_` / `-` = spacja,
-  krótkie prefiksy paczek wielkimi literami (np. „TRKTRN_MMV_” ze Splice) są pomijane. Gdy nazwa mimo to zostanie odrzucona,
-  sampel dostaje nazwę „slot N” – i tak jest przypisany do pada.
-  Wysyłanie trwa ok. 3 s na 1 s dźwięku; postęp i wynik są pod przyciskiem.
-- Slot: pierwszy wolny (1–999). Ponowne wysłanie pada nadpisuje tylko jego poprzedni slot i tylko wtedy, gdy ten slot
-  ma nadal sampel o tej samej nazwie – cudzych sampli plugin nie nadpisuje i nic nie usuwa.
-- Po udanym wysłaniu przy padzie zapisuje się numer slotu, a lustro przełącza się na *character 46.9k*
-  (ta sama częstotliwość co w urządzeniu). Ustawienia dźwięku pada w urządzeniu (pitch, głośność…) zostają domyślne.
-- Działa w trybach *port* i *host* (plugin otwiera na chwilę własne porty MIDI urządzenia). W tym czasie zamknij
-  oficjalne narzędzie do sampli w przeglądarce – urządzenie obsługuje tylko jedną taką sesję naraz.
-- Gdy urządzenie zgłosi błąd firmware, plugin przerywa kolejkę i prosi o wyłączenie i włączenie urządzenia.
-
-Protokół (SysEx „system plików”, którego używa oficjalne narzędzie) nie jest opisany przez producenta. Implementacja
-wg dokumentacji społeczności: [kmorrill/ep-series-sysex](https://github.com/kmorrill/ep-series-sysex) (MIT) i
-[ZacharySBrown/ep133-ppak](https://github.com/ZacharySBrown/ep133-ppak) (MIT), sprawdzonych na systemie 2.5.1.
-Na systemie 2.6 sprawdzone tutaj na sprzęcie 2026-12-09: odczyt listy sampli i aktywnego projektu, upload do wolnego
-slotu, przypisanie do pada (metadana `sym`), odsłuch (pomiar USB audio). Kod: `Source/Core/EpSysex.*` (ramki, packed7,
-testy w `Tests/EpSysexTests.cpp`), `Source/Device/EpFileClient.*` (sesja), `EpAudio.*` (konwersja),
-`DeviceLink.*` (kolejka w wątku tła).
-
-## Licencja
-
-TKSounds PadMirror jest wolnym oprogramowaniem na licencji **GNU Affero General Public License v3.0** (plik `LICENSE`).
-Możesz go pobierać, używać, zmieniać i rozpowszechniać; zmienione wersje rozpowszechniasz na tej samej licencji, z kodem źródłowym.
-AGPLv3 wynika z JUCE: moduły JUCE są dostępne jako open source właśnie na AGPLv3 (albo na licencji komercyjnej JUCE).
-
-- Protokół systemu plików urządzenia opisano na podstawie projektów społeczności na licencji MIT:
-  [kmorrill/ep-series-sysex](https://github.com/kmorrill/ep-series-sysex) i
-  [ZacharySBrown/ep133-ppak](https://github.com/ZacharySBrown/ep133-ppak) (krzywa głośności pada z pomiarów kmorrill).
-- Projekt nie jest powiązany z teenage engineering. EP-133 i K.O. II są znakami towarowymi ich właścicieli; nazwy służą
-  wyłącznie do opisu zgodności. Funkcje SysEx są eksperymentalne i korzystasz z nich na własną odpowiedzialność.
+- The device file-system protocol is based on MIT-licensed community projects:
+  [kmorrill/ep-series-sysex](https://github.com/kmorrill/ep-series-sysex) and
+  [ZacharySBrown/ep133-ppak](https://github.com/ZacharySBrown/ep133-ppak) (pad level curve from kmorrill's measurements).
+- This project is not affiliated with teenage engineering. EP-133 and K.O. II are trademarks of their owners; the names are
+  used only to describe compatibility. The SysEx features are experimental and you use them at your own risk.

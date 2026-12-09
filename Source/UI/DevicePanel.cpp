@@ -22,14 +22,14 @@ namespace pm::ui
         channelLabel.setText ("ch", juce::dontSendNotification);
 
         mode.addItemList ({ "off", "port", "host" }, 1);
-        mode.setTooltip (juce::String::fromUTF8 ("port: plugin sam otwiera port urządzenia (z zegarem)\n"
-                                                 "host: midi wychodzi z pluginu do DAW-a (VST3 bez zegara)"));
+        mode.setTooltip (juce::String::fromUTF8 ("port: the plugin opens the device port itself (with clock)\n"
+                                                 "host: midi goes from the plugin to the DAW (VST3, no clock)"));
         mode.onChange = [this] { setParam (param::bridgeMode, (float) (mode.getSelectedId() - 1)); };
         addAndMakeVisible (mode);
 
         for (int ch = 1; ch <= 16; ++ch)
             channel.addItem (juce::String (ch).paddedLeft ('0', 2), ch);
-        channel.setTooltip (juce::String::fromUTF8 ("kanał midi - musi się zgadzać z ustawieniem w urządzeniu"));
+        channel.setTooltip (juce::String::fromUTF8 ("midi channel - must match the device setting"));
         channel.onChange = [this] { setParam (param::midiChannel, (float) channel.getSelectedId()); };
         addAndMakeVisible (channel);
 
@@ -54,8 +54,7 @@ namespace pm::ui
         midiIn.setFont (mono (11.0f));
         midiIn.setColour (juce::Label::textColourId, colours::inkSoft);
         midiIn.setMinimumHorizontalScale (0.7f);
-        midiIn.setTooltip (juce::String::fromUTF8 ("ostatnie komunikaty z urządzenia (midi in) - przekręć gałkę x / y,\n"
-                                                   "żeby sprawdzić, czy urządzenie wysyła cc12 / cc13"));
+        midiIn.setTooltip (juce::String::fromUTF8 ("last messages from the device (midi in) - play a pad"));
         addAndMakeVisible (midiIn);
 
         update();

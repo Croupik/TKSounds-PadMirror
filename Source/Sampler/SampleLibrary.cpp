@@ -293,7 +293,7 @@ namespace pm
                     slot.info.state = PadState::missing;
                     slot.info.path = path;
                     slot.info.name = juce::File (path).getFileNameWithoutExtension();
-                    slot.info.error = "brak pliku";
+                    slot.info.error = "file not found";
                     slot.info.lengthSeconds = 0.0;
                 }
                 install (pad, nullptr);

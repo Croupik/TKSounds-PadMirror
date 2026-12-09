@@ -25,10 +25,10 @@ namespace pm
 
         juce::String busyMessage (const juce::String& name)
         {
-            return pl ("Nie mogę otworzyć portu \"") + name
-                 + pl ("\". Na Windows port MIDI zwykle może mieć otwarty tylko jeden program: wyłącz to urządzenie "
-                       "jako wyjście MIDI w ustawieniach DAW-a (FL Studio: Options > MIDI settings > Output) "
-                       "albo przełącz midi out na \"host\".");
+            return pl ("Cannot open port \"") + name
+                 + pl ("\". On Windows a MIDI port can usually be opened by one program only: disable this device "
+                       "as a MIDI output in the DAW settings (FL Studio: Options > MIDI settings > Output) "
+                       "or switch midi out to \"host\".");
         }
     }
 
@@ -81,7 +81,7 @@ namespace pm
         juce::String msg;
 
         if (target.identifier.isEmpty())
-            msg = pl ("midi in: brak wejścia urządzenia");
+            msg = pl ("midi in: no device input");
         else if (auto in = juce::MidiInput::openDevice (target.identifier, &inputCallback))
         {
             in->start();
@@ -92,7 +92,7 @@ namespace pm
         }
         else
         {
-            msg = pl ("midi in zajęte - wyłącz wejście urządzenia w ustawieniach MIDI DAW-a (gałki nie będą przejmowane)");
+            msg = pl ("midi in busy - disable the device input in the DAW MIDI settings");
         }
 
         const juce::ScopedLock sl (infoLock);
@@ -294,7 +294,7 @@ namespace pm
         if (isOpen())
         {
             state = State::connected;
-            message = pl ("połączono: ") + selectedName;
+            message = pl ("connected: ") + selectedName;
             lastFailedIdentifier.clear();
         }
         else if (haveTarget)
@@ -305,12 +305,12 @@ namespace pm
         else if (selectedName.isNotEmpty())
         {
             state = State::missing;
-            message = pl ("urządzenie \"") + selectedName + pl ("\" nie jest podłączone - lustro działa dalej samo");
+            message = pl ("device \"") + selectedName + pl ("\" is not connected - the mirror keeps working on its own");
         }
         else
         {
             state = State::off;
-            message = autoDetect ? pl ("nie wykryto urządzenia - lustro działa samo") : pl ("nie wybrano portu midi");
+            message = autoDetect ? pl ("device not found - mirror only") : pl ("no midi port selected");
         }
     }
 

@@ -20,34 +20,34 @@ namespace pm::ui
 
             g.setColour (colours::ink);
             g.setFont (mono (17.0f, true));
-            g.drawText (juce::String::fromUTF8 ("jak to działa"), r.removeFromTop (28), juce::Justification::centredLeft);
+            g.drawText (juce::String::fromUTF8 ("how it works"), r.removeFromTop (28), juce::Justification::centredLeft);
             r.removeFromTop (8);
 
             struct Item { const char* title; const char* text; };
             static const Item items[] =
             {
-                { "daw -> urządzenie",
-                  "nuty z toru pluginu (piano roll, klawiatura, kliknięcie pada w oknie) grają pady urządzenia.\n"
-                  "a = 36-47, b = 48-59, c = 60-71, d = 72-83. pole ch = kanał, na którym słucha urządzenie (zwykle 01)." },
-                { "urządzenie -> plugin",
-                  "pady i nagrany pattern urządzenia (system 2.6+) grają lustro: pad miga, okno przechodzi na grupę\n"
-                  "granych padów. linia in: w panelu device pokazuje, co przychodzi z urządzenia." },
-                { "lustro (sample) i send to ep-133",
-                  "przeciągnij plik na pad - lustro gra go w daw-ie na osobnych wyjściach (a -> out 1 ... d -> out 4).\n"
-                  "send to ep-133 (eksperymentalne): ten sam plik idzie do wolnego slotu urządzenia i na ten sam pad.\n"
-                  "sync from ep-133: dźwięk ustawiony na padzie urządzenia sam pojawia się w lustrze (co 2 s).\n"
-                  "auto send: plik wczytany na pad sam idzie do urządzenia." },
+                { "daw -> device",
+                  "notes on the plugin track (piano roll, keyboard, clicking a pad in the window) play the device pads.\n"
+                  "a = 36-47, b = 48-59, c = 60-71, d = 72-83. the ch field = channel the device listens on (usually 01)." },
+                { "device -> plugin",
+                  "the device pads and recorded pattern (os 2.6+) play the mirror: the pad flashes, the window jumps to\n"
+                  "the group being played. the in: line in the device panel shows what comes from the device." },
+                { "mirror (samples) and send to ep-133",
+                  "drop a file on a pad - the mirror plays it in the daw on separate outputs (a -> out 1 ... d -> out 4).\n"
+                  "send to ep-133 (experimental): the same file goes to a free slot and the same pad on the device.\n"
+                  "sync from ep-133: a sound set on a device pad shows up in the mirror by itself (every 2 s).\n"
+                  "auto send: a file loaded onto a pad is sent to the device by itself." },
                 { "gain / pitch",
-                  "duże gałki: gain i pitch wybranego pada w lustrze (to samo co suwaki po prawej). dwuklik = 0.\n"
-                  "gałki urządzenia nie wysyłają midi - ustaw tak samo pad w urządzeniu, jeśli ma brzmieć identycznie." },
+                  "big knobs: gain and pitch of the selected pad in the mirror (same as the sliders on the right). double-click = 0.\n"
+                  "the device knobs send no midi - set the device pad the same way if it should sound identical." },
                 { "clock",
-                  "tempo i start / stop daw-a idą do urządzenia (urządzenie: shift + erase, 101 = odbiór zegara)." },
-                { "nagrywanie przyciskiem urządzenia",
-                  "play na urządzeniu może włączyć nagrywanie w fl studio - skrypt z folderu tools/fl (readme)." },
+                  "daw tempo and start / stop go to the device (device: shift + erase, 101 = receive clock)." },
+                { "recording with the device button",
+                  "play on the device can start recording in fl studio - script in the tools/fl folder (readme)." },
                 { "mirror delay / level, monitor device",
-                  "delay: przesuń lustro, żeby trafiało razem z nagranym urządzeniem. monitor device: wycisz lustro." },
+                  "delay: shift the mirror so it lines up with the recorded device. monitor device: mute the mirror." },
                 { "m / s, multi-out",
-                  "m / s: mute / solo grup w lustrze. multi-out wyłączony: wszystkie pady na main." },
+                  "m / s: mute / solo groups in the mirror. multi-out off: all pads on main." },
             };
 
             for (auto& it : items)
@@ -58,12 +58,13 @@ namespace pm::ui
                 g.setColour (colours::ink);
                 g.setFont (mono (11.5f));
                 g.drawMultiLineText (juce::String::fromUTF8 (it.text), r.getX(), r.getY() + 12, r.getWidth());
-                r.removeFromTop (44);
+                const int lines = juce::StringArray::fromLines (juce::String::fromUTF8 (it.text)).size();
+                r.removeFromTop (16 + 14 * lines);
             }
 
             g.setColour (colours::inkSoft);
             g.setFont (mono (11.0f));
-            g.drawText (juce::String::fromUTF8 ("kliknij, żeby zamknąć"), getLocalBounds().reduced (36, 14).removeFromBottom (16),
+            g.drawText (juce::String::fromUTF8 ("click to close"), getLocalBounds().reduced (36, 14).removeFromBottom (16),
                         juce::Justification::centredRight);
         }
     };

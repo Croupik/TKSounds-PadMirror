@@ -46,7 +46,7 @@ namespace pm
     {
         if (! file.existsAsFile())
         {
-            error = "brak pliku";
+            error = "file not found";
             return nullptr;
         }
 
@@ -54,13 +54,13 @@ namespace pm
 
         if (reader == nullptr)
         {
-            error = juce::String::fromUTF8 ("nieobsługiwany format");
+            error = juce::String::fromUTF8 ("unsupported format");
             return nullptr;
         }
 
         if (reader->sampleRate <= 0.0 || reader->lengthInSamples <= 0)
         {
-            error = "pusty plik";
+            error = "empty file";
             return nullptr;
         }
 
@@ -71,7 +71,7 @@ namespace pm
         juce::AudioBuffer<float> buffer (channels, length);
         if (! reader->read (&buffer, 0, length, 0, true, channels > 1))
         {
-            error = juce::String::fromUTF8 ("błąd odczytu");
+            error = juce::String::fromUTF8 ("read error");
             return nullptr;
         }
 

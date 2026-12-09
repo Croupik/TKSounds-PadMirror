@@ -55,14 +55,14 @@ namespace pm::ep
         std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (file));
         if (reader == nullptr)
         {
-            error = juce::String::fromUTF8 ("nie można odczytać pliku: ") + file.getFileName();
+            error = juce::String::fromUTF8 ("cannot read file: ") + file.getFileName();
             return {};
         }
 
         const double seconds = (double) reader->lengthInSamples / juce::jmax (1.0, reader->sampleRate);
         if (seconds > maxSeconds)
         {
-            error = juce::String::fromUTF8 ("plik za długi (") + juce::String (seconds, 1) + " s, max "
+            error = juce::String::fromUTF8 ("file too long (") + juce::String (seconds, 1) + " s, max "
                     + juce::String (maxSeconds, 0) + " s)";
             return {};
         }
@@ -72,7 +72,7 @@ namespace pm::ep
 
         auto pcm = makeDevicePcm (buffer, reader->sampleRate);
         if (pcm.empty())
-            error = juce::String::fromUTF8 ("pusty plik: ") + file.getFileName();
+            error = juce::String::fromUTF8 ("empty file: ") + file.getFileName();
         return pcm;
     }
 

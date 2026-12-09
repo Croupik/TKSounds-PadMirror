@@ -54,7 +54,7 @@ namespace pm
             status.queued = (int) jobs.size();
             if (! status.busy)
             {
-                status.text = juce::String::fromUTF8 ("w kolejce");
+                status.text = juce::String::fromUTF8 ("queued");
                 status.error = false;
                 status.lastPad = job.pad;
             }
@@ -211,7 +211,7 @@ namespace pm
             return false;
         };
 
-        setStatus (juce::String::fromUTF8 ("przygotowanie sampla..."), false, job.pad);
+        setStatus (juce::String::fromUTF8 ("preparing sample..."), false, job.pad);
         juce::String error;
         const auto pcm = ep::makeDevicePcm (job.file, error);
         if (pcm.empty())
@@ -220,9 +220,9 @@ namespace pm
             return true;    // problem z plikiem, nie z urządzeniem - kolejka idzie dalej
         }
 
-        setStatus (juce::String::fromUTF8 ("łączenie z urządzeniem..."), false, job.pad);
+        setStatus (juce::String::fromUTF8 ("connecting to device..."), false, job.pad);
         if (! ensureOpen (job.deviceName))
-            return fail (juce::String::fromUTF8 ("nie można połączyć z urządzeniem (usb midi)"));
+            return fail (juce::String::fromUTF8 ("cannot connect to device (usb midi)"));
 
         // slot: poprzedni slot tego pada, jeśli wciąż ma ten sam sampel (ta sama nazwa), inaczej pierwszy wolny
         const std::string sampleName = ep::sanitizeName (job.file.getFileNameWithoutExtension().toStdString());
@@ -254,9 +254,9 @@ namespace pm
                 slot = s;
 
         if (slot == 0)
-            return fail (juce::String::fromUTF8 ("brak wolnego slotu w urządzeniu (1-999)"));
+            return fail (juce::String::fromUTF8 ("no free slot on device (1-999)"));
 
-        setStatus (juce::String::fromUTF8 ("wysyłanie do slotu ") + juce::String (slot) + "...", false, job.pad);
+        setStatus (juce::String::fromUTF8 ("sending to slot ") + juce::String (slot) + "...", false, job.pad);
         r = ep.writeSound (slot, pcm, sampleName, [this] (float f)
         {
             const juce::ScopedLock sl (lock);
@@ -270,8 +270,8 @@ namespace pm
         if (r.wasOk())
             r = ep.assignPad (projectFileId, job.pad, slot);
         if (r.failed())
-            return fail (juce::String::fromUTF8 ("sampel w slocie ") + juce::String (slot)
-                         + juce::String::fromUTF8 (", ale bez przypisania do pada: ") + r.getErrorMessage());
+            return fail (juce::String::fromUTF8 ("sample in slot ") + juce::String (slot)
+                         + juce::String::fromUTF8 (", but not assigned to pad: ") + r.getErrorMessage());
 
         // sync nie traktuje własnego uploadu jako zmiany w urządzeniu
         if (projectFileId == lastProject)
@@ -288,7 +288,7 @@ namespace pm
         }
 
         setStatus ("pad " + name + juce::String::fromUTF8 (" <- slot ") + juce::String (slot)
-                       + " (projekt " + juce::String ((projectFileId - 3000) / 1000 + 1) + ")",
+                       + " (project " + juce::String ((projectFileId - 3000) / 1000 + 1) + ")",
                    false, job.pad);
         return true;
     }
@@ -326,7 +326,7 @@ namespace pm
         };
 
         if (! ensureOpen (deviceName))
-            return failed (juce::String::fromUTF8 ("sync: brak urządzenia"));
+            return failed (juce::String::fromUTF8 ("sync: no device"));
 
         int project = 0;
         auto r = ep.activeProjectFid (project);
@@ -405,7 +405,7 @@ namespace pm
                                                                  + juce::String (start) + "-" + juce::String (end) + ".wav");
                 if (! file.existsAsFile())
                 {
-                    setSyncStatus ("sync: pobieranie " + padName (pad) + " (slot " + juce::String (slot) + ")...", false);
+                    setSyncStatus ("sync: downloading " + padName (pad) + " (slot " + juce::String (slot) + ")...", false);
                     std::vector<uint8_t> pcm;
                     r = ep.readFile (slot, pcm);
                     if (r.failed())
@@ -419,7 +419,7 @@ namespace pm
                     std::vector<uint8_t> trimmed (pcm.begin() + (std::ptrdiff_t) (s0 * frameBytes),
                                                   pcm.begin() + (std::ptrdiff_t) (s1 * frameBytes));
                     if (trimmed.empty() || ! ep::writeDeviceWav (file, trimmed, channels, rate))
-                        return failed (juce::String::fromUTF8 ("sync: nie można zapisać sampla ") + file.getFileName());
+                        return failed (juce::String::fromUTF8 ("sync: cannot write sample ") + file.getFileName());
                 }
 
                 pl.newSample = file.getFullPathName() != lastFile[(size_t) pad];
@@ -431,7 +431,7 @@ namespace pm
             pulled.push_back (pl);
         }
 
-        setSyncStatus ("sync: projekt " + juce::String ((project - 3000) / 1000 + 1) + ", "
-                       + juce::String (assigned) + juce::String::fromUTF8 (" padów z dźwiękiem"), false);
+        setSyncStatus ("sync: project " + juce::String ((project - 3000) / 1000 + 1) + ", "
+                       + juce::String (assigned) + juce::String::fromUTF8 (" pads with sound"), false);
     }
 }
