@@ -173,8 +173,15 @@ SysEx (wgrywanie sampli): `ep-info` (tylko odczyt: aktywny projekt, zajęte slot
 
 Przełącznik **clock** (pasek na dole) wysyła MIDI clock 24 PPQN oraz start/stop zgodnie z tempem i transportem
 FL Studio. Zegar idzie z osobnego wątku o wysokim priorytecie (nie blokuje audio), w trybie *port*.
+Gdy urządzenie samo wysyła zegar (prowadzi, np. ustawienie 102), plugin sam wyłącza swój **clock** (przycisk pokazuje „clock (ep)”) – przy włączonym urządzenie resetowało się przy zapisie nagrywanego patternu.
 Start jest wysyłany tuż przed pierwszym taktem zegara. Gdy FL przestaje grać (albo przestaje przetwarzać
 dźwięk), plugin wysyła stop.
+
+**Tempo urządzenia.** Przy włączonym *sync with <model>* plugin czyta tempo aktywnego projektu z urządzenia (SysEx)
+po kliknięciu **sync tempo**, które najpierw wysyła też tempo DAW-a do urządzenia (czyta cały plik projektu, co zajmuje urządzenie, więc nie co chwilę) i pokazuje je na wyświetlaczu (`bpm 120.0 ep  92.0`: DAW, potem urządzenie). Plugin nie zmienia tempa DAW-a.
+W drugą stronę **eksperymentalnie**: gdy zmienisz tempo w DAW (i ustoi się ok. 1 s), plugin zapisuje je w aktywnym
+projekcie urządzenia. Urządzenie trzyma tempo w pliku projektu, więc plugin czyta cały projekt i zapisuje go z nowym tempem
+(jak *load project* w Sample Tool; sprawdzone na OS 2.6.1). Najpierw zrób kopię projektów.
 
 ### Kompensacja opóźnienia
 
@@ -222,6 +229,24 @@ Od firmware 2.5 urządzenie działa jako zgodny z klasą interfejs USB audio (st
 - W stanie sesji zapisują się ścieżki plików i wszystkie ustawienia. Brakujący plik nie psuje sesji:
   pad pokazuje `missing: …`, a ścieżka zostaje zapisana dalej.
 
+## Narzędzia urządzenia (przy włączonym sync)
+
+Przycisk **device tools** w nagłówku otwiera okno działające przez to samo łącze SysEx co sync:
+
+- **Projekty p1-p9** - przełącza aktywny projekt urządzenia.
+- **Patterny -> MIDI** - każdy pattern aktywnego projektu (i utwór złożony ze scen) jako wiersz; przeciągnięcie
+  wiersza do DAW-a daje plik `.mid` (96 PPQN, tempo projektu, nuty 36-83 = pady jak w mapowaniu MIDI).
+  Pliki są w `%APPDATA%\TKSounds\PadMirror\Patterns`.
+- **Plik MIDI -> nowy pattern (eksperyment)** - upuszczony `.mid`: nuty 36-83 stają się nowym patternem
+  (pierwszy wolny numer) w każdej grupie z nutami. Cały plik projektu w urządzeniu jest zapisywany od nowa,
+  więc najpierw zrób kopię projektu.
+- **Kopia zapasowa** - wszystkie projekty (`.tar`) i opcjonalnie wszystkie sample (WAV + JSON) do
+  `Dokumenty\TKSounds PadMirror Backups\<data>`.
+
+Wyświetlacz pokazuje model i wersję OS (`dev: ep-133 os 2.6.1`), pad naciśnięty na urządzeniu jest wybierany
+w oknie, gdy DAW stoi, a lustro gra attack / release / grupę dławienia pada z urządzenia (czasy przybliżone,
+time-stretch urządzenia nie jest odtwarzany).
+
 ## Struktura
 
 ```
@@ -246,7 +271,7 @@ przez seqlock, sample są podmieniane atomowo i zwalniane na wątku wiadomości 
 
 ## Synchronizacja z urządzeniem – sync with <model> (eksperymentalne)
 
-Jeden przełącznik **sync with <model>** (dół okna, domyślnie włączony) działa w obie strony. Urządzenie -> plugin: co ~2 s plugin czyta przez SysEx przypisania 48 padów
+Jeden przełącznik **sync with <model>** (dół okna, domyślnie włączony) działa w obie strony. Urządzenie -> plugin: co ~2 s (z przerwą od play do stopu, na urządzeniu albo w DAW-ie) plugin czyta przez SysEx przypisania 48 padów
 **aktywnego projektu** urządzenia (ok. 0,3 s na wszystkie). Gdy na urządzeniu przypiszesz padowi inny dźwięk albo zmienisz
 jego ustawienia, lustro samo się aktualizuje:
 
@@ -265,7 +290,7 @@ zmienione na przebiegu idzie jako start / end pada, a pad wyczyszczony przyciski
 (odpinane jest tylko przypisanie, dźwięk zostaje w bibliotece urządzenia). Gałki (gain, pitch, pan) nie są wysyłane; następna
 zmiana tego pada na urządzeniu nadpisze lustro. Pod przełącznikiem: projekt i liczba padów z dźwiękiem albo błąd (np. brak urządzenia –
 ponowienie co 5 s). Przy pracy z narzędziem do sampli w przeglądarce wyłącz sync (urządzenie obsługuje jedną sesję naraz).
-Nie synchronizujemy: obwiedni (attack / release), time stretch, pętli, efektów, mute grup.
+Obwiednia (attack / release) i grupy dławienia są czytane do lustra (w przybliżeniu); nie synchronizujemy: time stretch, pętli, efektów.
 ## Wgrywanie sampli do urządzenia (eksperymentalne)
 
 **send to <model>** w sekcji *pad* (albo prawy klik na padzie: *send to <model>*, *send all loaded pads to <model>*)
@@ -304,6 +329,41 @@ Na systemie 2.6 sprawdzone tutaj na sprzęcie 2026-12-09: odczyt listy sampli i 
 slotu, przypisanie do pada (metadana `sym`), odsłuch (pomiar USB audio). Kod: `Source/Core/EpSysex.*` (ramki, packed7,
 testy w `Tests/EpSysexTests.cpp`), `Source/Device/EpFileClient.*` (sesja), `EpAudio.*` (konwersja),
 `DeviceLink.*` (kolejka w wątku tła).
+
+## Rozwiązywanie problemów / FAQ
+
+Wersja 0.3.0 przyniosła dużo zmian w krótkim czasie, więc może jeszcze zawierać błędy. Jeśli poniższe nie pomaga,
+zgłoś problem (issue) z modelem urządzenia, wersją systemu (na wyświetlaczu, np. `dev: ep-133 os 2.6.1`), DAW-em i opisem, co robiłeś.
+
+**Urządzenie zawiesiło się albo zrestartowało przy włączonym sync.** Wyłącz i włącz urządzenie, potem znów włącz *sync*.
+Sync stoi od play do stopu (na urządzeniu albo w DAW-ie), a cały projekt czyta tylko po kliknięciu **sync tempo**
+albo otwarciu **device tools**. Jeśli to się powtarza, wyłącz *sync* i napisz, co wtedy robiłeś.
+
+**Urządzenie restartuje się przy zapisie nagranego patternu.** Działo się tak, gdy urządzenie prowadziło zegar (wysyła clock
+i startuje DAW, ustawienie 102), a w pluginie był włączony **clock**. Plugin sam wyłącza teraz swój clock, gdy dostaje zegar
+z urządzenia (przycisk pokazuje `clock (ep)`). Clock pluginu włączaj tylko wtedy, gdy DAW prowadzi urządzenie (ustawienie 101).
+
+**Sync pokazuje `no device (or busy) - retrying`.** Urządzenie nie jest podłączone, jest zajęte (gra, nagrywa, zapisuje)
+albo jego połączenia SysEx używa inny program (np. narzędzie sampli w przeglądarce). Sync ponawia co kilka sekund – zamknij inny program.
+
+**Sync pokazuje `paused while the device plays`.** To normalne: gdy gra urządzenie albo DAW, nic nie jest czytane ani zapisywane.
+Zmiany z tego czasu (gałki, sample, tempo, device tools) idą ok. 3 s po stopie.
+
+**Tempo `ep` na wyświetlaczu jest stare.** Tempo urządzenia jest czytane tylko po kliknięciu **sync tempo**
+(które najpierw wysyła też tempo DAW-a do urządzenia).
+
+**Przy wyłączonym clocku pady nadal grają na urządzeniu.** To normalne: **clock** wysyła tylko MIDI clock i start/stop.
+Nuty z padów, klawiatury i piano rolla zawsze idą do urządzenia.
+
+**Brakuje patternów albo lista w device tools jest pusta.** Lista jest czytana przy otwarciu okna – po nagraniu nowego
+patternu zamknij je i otwórz ponownie. Projekt bez patternów daje pustą listę.
+
+**Plik MIDI upuszczony jako nowy pattern nie pojawia się w urządzeniu (eksperyment).** Brane są tylko nuty 36-83
+(36 = pad `.` grupy A, zob. mapowanie MIDI), do 255 nut na grupę, pierwszy wolny numer patternu w każdej grupie.
+Cały plik projektu jest zapisywany od nowa – najpierw zrób kopię (**backup projects**) i testuj na zapasowym projekcie.
+
+**Lustro brzmi inaczej niż urządzenie.** Attack, release i grupy dławienia są przybliżone; time stretch,
+pętle i efekty urządzenia nie są odtwarzane.
 
 ## Licencja
 

@@ -101,7 +101,10 @@ namespace pm
         v->gainL = gain * std::cos (angle) * juce::MathConstants<float>::sqrt2;
         v->gainR = gain * std::sin (angle) * juce::MathConstants<float>::sqrt2;
 
-        v->env = 1.0f;
+        // attack jak w urządzeniu (0..255; krzywa przybliżona: 255 = ok. 2 s)
+        const int attack = s.attack.load (std::memory_order_relaxed);
+        v->attackStep = attack > 0 ? (float) (1.0 / (juce::jmax (0.001, 2.0 * std::pow (attack / 255.0, 2.0)) * sampleRate)) : 0.0f;
+        v->env = attack > 0 ? v->attackStep : 1.0f;
         v->envStep = 0.0f;
         v->releasing = false;
         v->groupGain = audible ? 1.0f : 0.0f;
@@ -120,8 +123,12 @@ namespace pm
             if (v.active && v.note == note && ! v.releasing
                 && library.settings (v.pad).gate.load (std::memory_order_relaxed) != 0)
             {
+                // release z urządzenia (0..254; krzywa przybliżona: 254 = ok. 3 s), 255 = jak dotąd 30 ms
+                const int release = library.settings (v.pad).release.load (std::memory_order_relaxed);
                 v.releasing = true;
-                v.envStep = releaseStep;
+                v.attackStep = 0.0f;
+                v.envStep = release < 255 ? (float) (juce::jmax (v.env, 0.001f) / (juce::jmax (0.005, 3.0 * std::pow (release / 255.0, 2.0)) * sampleRate))
+                                          : releaseStep;
             }
         }
     }
@@ -138,9 +145,13 @@ namespace pm
         if (pad < 0)
             return;
 
-        // Ponowne uderzenie pada dławi poprzedni głos tego pada (jak w urządzeniu).
+        // Ponowne uderzenie pada dławi poprzedni głos tego pada (jak w urządzeniu), a pad w grupie dławienia
+        // (sound.mutegroup) dławi też inne takie pady tej samej grupy.
+        const bool choke = library.settings (pad).choke.load (std::memory_order_relaxed) != 0;
         for (auto& v : voices)
-            if (v.active && v.pad == pad && ! v.releasing)
+            if (v.active && ! v.releasing
+                && (v.pad == pad || (choke && groupOfPad (v.pad) == groupOfPad (pad)
+                                     && library.settings (v.pad).choke.load (std::memory_order_relaxed) != 0)))
             {
                 v.releasing = true;
                 v.envStep = chokeStep;
@@ -216,6 +227,11 @@ namespace pm
 
                 if (v.releasing)
                     v.env -= v.envStep;
+                else if (v.attackStep > 0.0f)
+                {
+                    v.env += v.attackStep;
+                    if (v.env >= 1.0f) { v.env = 1.0f; v.attackStep = 0.0f; }
+                }
             }
 
             if (! v.active)

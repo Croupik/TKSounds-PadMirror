@@ -3,6 +3,9 @@
 #include "Sampler/SampleChopper.h"
 #include "Core/ClockMath.h"
 #include "Midi/PreciseTime.h"
+#include "Device/EpFileClient.h"
+#include "Device/EpPatternIO.h"
+#include "Device/EpAudio.h"
 
 namespace
 {
@@ -176,6 +179,9 @@ void PadMirrorProcessor::timerCallback()
         s.pitch = juce::jlimit (-24.0f, 24.0f, pl.pitch);
         s.pan = pl.pan;
         s.gate = pl.gate ? 1 : 0;
+        s.attack = pl.attack;
+        s.release = pl.release;
+        s.choke = pl.choke ? 1 : 0;
         s.trimStart = pl.trimStart;
         s.trimEnd = pl.trimEnd;
         knobsSent[(size_t) pl.pad] = knobsSeen[(size_t) pl.pad] = knobsOf (pl.pad);   // z urządzenia - nie odsyłamy
@@ -184,6 +190,13 @@ void PadMirrorProcessor::timerCallback()
 
     checkAutoSend();
     checkKnobSend();
+    checkTempoSend();
+
+    // Urządzenie prowadzi (samo wysyła zegar): clock pluginu wyłączony na stałe - przy włączonym urządzenie
+    // resetowało się przy zapisie nagrywanego patternu (test użytkownika 2026-12-10, mimo wstrzymanego zegara).
+    if (deviceLeadsClock.load (std::memory_order_relaxed) && pClockOn->load() > 0.5f)
+        if (auto* p = apvts.getParameter (pm::param::clockOn))
+            p->setValueNotifyingHost (0.0f);
 
     // Lista portów / podłączenie / ponowienie otwarcia co 2 s.
     if (++timerTicks % 80 == 0)
@@ -193,6 +206,14 @@ void PadMirrorProcessor::timerCallback()
 //==================================================================================================
 void PadMirrorProcessor::handleDeviceInput (const uint8_t* bytes, int size)
 {
+    if (size >= 1 && (bytes[0] == 0xF8 || bytes[0] == 0xFA || bytes[0] == 0xFB))
+        lastDeviceClockMs.store (juce::Time::getMillisecondCounter(), std::memory_order_relaxed);   // urządzenie prowadzi zegar
+
+    if (size >= 1 && (bytes[0] == 0xFA || bytes[0] == 0xFB))
+        uploader.setDeviceTransport (true);     // play na urządzeniu: sync nie odpytuje urządzenia do stopu
+    else if (size >= 1 && bytes[0] == 0xFC)
+        uploader.setDeviceTransport (false);
+
     if (size < 1 || size > 3 || bytes[0] >= 0xF8)
         return;    // zegar / active sensing z urządzenia i sysex pomijamy
 
@@ -241,6 +262,36 @@ PadMirrorProcessor::PadKnobs PadMirrorProcessor::knobsOf (int pad) const
 {
     const auto& s = library.settings (pad);
     return { s.gainDb.load(), s.pitch.load(), s.pan.load() };
+}
+
+void PadMirrorProcessor::checkTempoSend()
+{
+    // Tylko zmiana tempa w DAW idzie do urządzenia (otwarcie sesji / włączenie sync niczego nie nadpisuje,
+    // tempo zmienione na urządzeniu zostaje, dopóki tempo DAW-a się nie zmieni).
+    const float host = (float) (std::round (getHostBpm() * 100.0) / 100.0);
+    const bool enabled = pSync->load() > 0.5f && timerTicks > 40 && host >= 20.0f && host <= 400.0f;
+    if (! enabled)
+    {
+        tempoSeen = tempoSent = host;
+        return;
+    }
+    if (! (tempoSent >= 20.0f && tempoSent <= 400.0f))
+    {
+        // DAW dopiero podał tempo (start, otwarcie sesji): to nie zmiana tempa, nic nie wysyłamy
+        tempoSeen = tempoSent = host;
+        return;
+    }
+    if (host != tempoSeen)
+    {
+        tempoSeen = host;
+        tempoSeenTick = timerTicks;
+        return;
+    }
+    if (host == tempoSent || timerTicks - tempoSeenTick < 40)
+        return;
+
+    tempoSent = host;
+    uploader.requestTempo (host);
 }
 
 void PadMirrorProcessor::checkKnobSend()
@@ -424,7 +475,12 @@ void PadMirrorProcessor::processDeviceMidi (const juce::MidiBuffer& in, int numS
     const double wall = ts.blockWallMs;
     int mode = juce::jlimit (0, 2, (int) pMode->load());
     const int channel = juce::jlimit (1, 16, (int) pChannel->load());
-    const bool clockEnabled = pClockOn->load() > 0.5f;
+    // Urządzenie samo wysyła zegar (prowadzi, np. ustawienie 102): nasz zegar wróciłby do niego jako drugi
+    // i urządzenie resetuje się przy zapisie nagrywanego patternu - wtedy nie wysyłamy clocka ani start / stop.
+    const auto deviceClock = lastDeviceClockMs.load (std::memory_order_relaxed);
+    const bool deviceLeads = deviceClock != 0 && juce::Time::getMillisecondCounter() - deviceClock < 2000;
+    deviceLeadsClock.store (deviceLeads, std::memory_order_relaxed);
+    const bool clockEnabled = pClockOn->load() > 0.5f && ! deviceLeads;
 
     // Bezpośredni port tylko w czasie rzeczywistym (eksport offline nie może grać urządzeniem).
     if (mode == bridgeDirect && ! realtime)
@@ -555,7 +611,8 @@ void PadMirrorProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::M
     transport.write (published);
 
     hostBpm.store (ts.bpm, std::memory_order_relaxed);
-    hostPlaying.store (ts.playing, std::memory_order_relaxed);
+    if (hostPlaying.exchange (ts.playing, std::memory_order_relaxed) != ts.playing || ts.playing)
+        uploader.noteDeviceActivity();   // DAW gra (clock do urządzenia): sync stoi do stopu (i chwilę po nim)
 
     // --- nuty z urządzenia (pady / sekwencer urządzenia) -------------------------------------------------
     // Grają lustro, ale nie wracają do urządzenia. Gdy DAW też podaje wejście urządzenia na ten tor
@@ -645,6 +702,7 @@ void PadMirrorProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::M
             {
                 lastDevicePad.store (pad, std::memory_order_relaxed);
                 deviceHits.fetch_add (1, std::memory_order_relaxed);
+                uploader.noteDeviceActivity();   // urządzenie gra / nagrywa: sync odpyta je dopiero, gdy ucichnie
             }
         }
     }
@@ -841,4 +899,160 @@ juce::String PadMirrorProcessor::chopPad (int pad, bool transients, int count)
         names.add (padName (pads[(size_t) i]));
     return "chop: " + juce::String (slices) + " slices -> " + names.joinIntoString (", ")
            + (shortOfPads ? " (no more free pads)" : juce::String());
+}
+//==================================================================================================
+// Narzędzia urządzenia (SysEx). Każde idzie jako zadanie wątku urządzenia - jedna sesja plików naraz.
+
+void PadMirrorProcessor::switchDeviceProject (int number)
+{
+    if (number < 1 || number > 9)
+        return;
+    uploader.runTask ("project p" + juce::String (number), [number] (pm::DeviceLink::TaskContext& ctx)
+    {
+        const int fid = pm::ep::projectFid (number);
+        if (ctx.project == fid)
+        {
+            ctx.doneText = "project p" + juce::String (number) + " is already active";
+            return juce::Result::ok();
+        }
+        auto r = ctx.client.setMetadata (pm::ep::projectsNode, "{\"active\":" + std::to_string (fid) + "}");
+        if (r.failed())
+            return r;
+        int now = 0;
+        r = ctx.client.activeProjectFid (now);
+        if (r.failed())
+            return r;
+        if (now != fid)
+            return juce::Result::fail ("device stayed on p" + juce::String ((now - 3000) / 1000 + 1));
+        ctx.projectChanged = true;
+        ctx.doneText = "project p" + juce::String (number) + " active on device";
+        return juce::Result::ok();
+    });
+}
+
+void PadMirrorProcessor::sendMidiToDevicePatterns (const juce::File& midiFile)
+{
+    uploader.runTask ("midi -> pattern", [midiFile] (pm::DeviceLink::TaskContext& ctx)
+    {
+        // EKSPERYMENT: plik projektu czytany w całości, nowe patterny dopisane, plik zapisany jak "load project"
+        std::vector<uint8_t> tar;
+        auto r = ctx.client.readFile (ctx.project, tar);
+        if (r.failed())
+            return r;
+        std::vector<pm::ep::TarMember> members;
+        if (! pm::ep::readTar (tar, members))
+            return juce::Result::fail ("cannot read the project file");
+
+        juce::String report;
+        const auto patterns = pm::ep::midiToPatterns (midiFile, members, report);
+        if (patterns.empty())
+            return juce::Result::fail (report);
+        if (! pm::ep::putPatternsInTar (tar, patterns))
+            return juce::Result::fail ("project has no patterns folder - open the project on the device once");
+
+        ctx.progress ("midi -> pattern: writing project...");
+        r = ctx.client.writeProject (ctx.project, tar);
+        if (r.failed())
+            return r;
+
+        // odczyt kontrolny: każdy nowy pattern musi być w urządzeniu
+        std::vector<uint8_t> back;
+        r = ctx.client.readFile (ctx.project, back);
+        if (r.failed())
+            return r;
+        pm::ep::ProjectView view;
+        pm::ep::parseProject (back, (ctx.project - 3000) / 1000 + 1, view);
+        for (const auto& p : patterns)
+            if (std::none_of (view.patterns.begin(), view.patterns.end(), [&] (const pm::ep::Pattern& x)
+                              { return x.group == p.group && x.number == p.number && x.events.size() == p.events.size(); }))
+                return juce::Result::fail ("device did not keep pattern " + pm::ep::describePattern (p));
+
+        ctx.projectChanged = true;
+        ctx.doneText = "on device: " + report;
+        return juce::Result::ok();
+    });
+}
+
+juce::File PadMirrorProcessor::getBackupFolder()
+{
+    return juce::File::getSpecialLocation (juce::File::userDocumentsDirectory).getChildFile ("TKSounds PadMirror Backups");
+}
+
+void PadMirrorProcessor::backupDevice (bool withSamples)
+{
+    const auto folder = getBackupFolder().getChildFile (juce::Time::getCurrentTime().formatted ("%Y-%m-%d %H-%M-%S"));
+    uploader.runTask ("backup", [folder, withSamples] (pm::DeviceLink::TaskContext& ctx)
+    {
+        if (! folder.createDirectory())
+            return juce::Result::fail ("cannot create " + folder.getFullPathName());
+
+        std::vector<pm::ep::Node> projects;
+        auto r = ctx.client.listChildren (pm::ep::projectsNode, projects);
+        if (r.failed())
+            return r;
+
+        int saved = 0;
+        for (const auto& n : projects)
+        {
+            if (n.fid < pm::ep::projectFid (1) || n.fid > pm::ep::projectFid (99) || (n.fid - 3000) % 1000 != 0)
+                continue;
+            const int number = (n.fid - 3000) / 1000 + 1;
+            ctx.progress ("backup: project p" + juce::String (number) + "...");
+            std::vector<uint8_t> tar;
+            r = ctx.client.readFile (n.fid, tar);
+            if (r.failed())
+                return r;
+            folder.getChildFile ("P" + juce::String (number).paddedLeft ('0', 2) + ".tar").replaceWithData (tar.data(), tar.size());
+            ++saved;
+        }
+
+        int samples = 0;
+        if (withSamples)
+        {
+            std::vector<pm::ep::Node> sounds;
+            r = ctx.client.listSounds (sounds);
+            if (r.failed())
+                return r;
+            const auto dir = folder.getChildFile ("sounds");
+            dir.createDirectory();
+            for (size_t i = 0; i < sounds.size(); ++i)
+            {
+                const auto& n = sounds[i];
+                ctx.progress ("backup: sample " + juce::String ((int) i + 1) + " / " + juce::String ((int) sounds.size()) + "...");
+                std::string meta;
+                r = ctx.client.getMetadata (n.fid, {}, meta);
+                if (r.failed())
+                    return r;
+                std::vector<uint8_t> pcm;
+                r = ctx.client.readFile (n.fid, pcm);
+                if (r.failed())
+                    return r;
+                auto name = juce::File::createLegalFileName (juce::String (pm::ep::jsonString (meta, "name")));
+                const auto file = dir.getChildFile (juce::String (n.fid).paddedLeft ('0', 3) + " " + (name.isEmpty() ? juce::String ("slot") : name) + ".wav");
+                pm::ep::writeDeviceWav (file, pcm, (int) pm::ep::jsonNumber (meta, "channels", 1),
+                                        (double) pm::ep::jsonNumber (meta, "samplerate", pm::ep::deviceSampleRate));
+                file.getSiblingFile (file.getFileNameWithoutExtension() + ".json").replaceWithText (juce::String (meta));
+                ++samples;
+            }
+        }
+
+        ctx.doneText = "backup: " + juce::String (saved) + " projects" + (withSamples ? ", " + juce::String (samples) + " samples" : juce::String())
+                       + " -> " + folder.getFileName();
+        juce::MessageManager::callAsync ([folder] { folder.revealToUser(); });
+        return juce::Result::ok();
+    });
+}
+
+void PadMirrorProcessor::syncTempoNow()
+{
+    const float host = (float) (std::round (getHostBpm() * 100.0) / 100.0);
+    if (pSync->load() > 0.5f && host >= 20.0f && host <= 400.0f && wrapperType != juce::AudioProcessor::wrapperType_Standalone)
+    {
+        tempoSeen = tempoSent = host;    // automatyczne wysyłanie nie powtórzy tego samego
+        uploader.requestTempo (host);
+    }
+    else
+    {
+        uploader.requestProjectRead();
+    }
 }

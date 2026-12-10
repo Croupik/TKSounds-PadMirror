@@ -31,6 +31,7 @@ namespace pm::ep
 
         juce::Result init (bool write, int* chunkSize = nullptr);
         juce::Result listSounds (std::vector<Node>& out);
+        juce::Result listChildren (int node, std::vector<Node>& out);
         juce::Result getMetadata (int fid, const std::string& key, std::string& json);
         juce::Result setMetadata (int fid, const std::string& json);
         juce::Result activeProjectFid (int& fid);
@@ -44,6 +45,9 @@ namespace pm::ep
         /** Odczyt całego pliku (np. slotu sampla) - dokładnie do rozmiaru z odpowiedzi na otwarcie. */
         juce::Result readFile (int fid, std::vector<uint8_t>& data, PageProgress progress = nullptr);
 
+        /** EKSPERYMENT: zapis całego pliku projektu (TAR) na miejsce projektu projectFid - jak "load project" w Sample Tool
+            (put z flagami 6, rodzic /projects, nazwa "NN"). Niesprawdzone na urządzeniu poza testami. */
+        juce::Result writeProject (int projectFid, const std::vector<uint8_t>& tar);
         /** Slot przypisany do pada (0 = pusty) w projekcie o danym fid. */
         juce::Result padSlot (int projectFileId, int pad, int& slot);
 
@@ -54,7 +58,11 @@ namespace pm::ep
         juce::Result assignPad (int projectFileId, int pad, int slot);
 
         /** Ostatnie surowe żądanie / odpowiedź - diagnostyka (narzędzie Probe). */
-        juce::Result request (const std::vector<uint8_t>& raw, std::vector<uint8_t>& payload, int timeoutMs = 3000);
+        juce::Result request (const std::vector<uint8_t>& raw, std::vector<uint8_t>& payload, int timeoutMs = 3000,
+                              uint8_t command = cmdFile);
+
+        /** GREET: tekst urządzenia "product:EP-133;os_version:2.6.1;..." (bez sesji plików). */
+        juce::Result greet (juce::String& info);
 
     private:
         void handleIncomingMidiMessage (juce::MidiInput*, const juce::MidiMessage&) override;
@@ -65,6 +73,7 @@ namespace pm::ep
 
         juce::CriticalSection lock;          // pending* i debug*
         int pendingId = -1;
+        uint8_t pendingCommand = cmdFile;
         bool gotResponse = false;
         int pendingStatus = 0;
         std::vector<uint8_t> pendingPayload;

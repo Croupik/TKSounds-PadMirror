@@ -91,6 +91,55 @@ public:
             expectEquals (putPayloadBytes (512), 433);
         }
 
+        beginTest ("project tempo from the project tar");
+        {
+            auto member = [] (std::vector<uint8_t>& tar, const std::string& fileName, const std::vector<uint8_t>& data)
+            {
+                std::vector<uint8_t> h (512, 0);
+                std::copy (fileName.begin(), fileName.end(), h.begin());
+                char octBuf[16];
+                std::snprintf (octBuf, sizeof (octBuf), "%011o", (unsigned) data.size());
+                const std::string oct (octBuf);
+                std::copy (oct.begin(), oct.end(), h.begin() + 124);
+                h[156] = '0';
+                tar.insert (tar.end(), h.begin(), h.end());
+                auto d = data;
+                d.resize ((d.size() + 511) / 512 * 512, 0);
+                tar.insert (tar.end(), d.begin(), d.end());
+            };
+            std::vector<uint8_t> settings (222, 0);
+            const float tempo = 92.5f;
+            std::memcpy (settings.data() + 4, &tempo, 4);
+
+            std::vector<uint8_t> tar;
+            member (tar, "pads/a/p01", std::vector<uint8_t> (700, 1));
+            member (tar, "patterns/a01", std::vector<uint8_t> (40, 2));
+            member (tar, "settings", settings);
+            tar.resize (tar.size() + 1024, 0);
+
+            float bpm = 0.0f;
+            expectEquals (projectBpmFromTar (tar, bpm), 1);
+            expectEquals (bpm, 92.5f);
+
+            // zapis tempa w TAR-ze
+            auto changed = tar;
+            expect (setProjectBpmInTar (changed, 123.0f));
+            expectEquals (projectBpmFromTar (changed, bpm), 1);
+            expectEquals (bpm, 123.0f);
+            expect (! setProjectBpmInTar (changed, 5.0f));
+            expectEquals ((int) changed.size(), (int) tar.size());
+
+            // tylko początek pliku: potrzeba więcej danych
+            std::vector<uint8_t> part (tar.begin(), tar.begin() + 1536 + 512);
+            expectEquals (projectBpmFromTar (part, bpm), 0);
+
+            // bez pliku settings -> -1 na końcu archiwum
+            std::vector<uint8_t> none;
+            member (none, "pads/a/p01", std::vector<uint8_t> (10, 1));
+            none.resize (none.size() + 1024, 0);
+            expectEquals (projectBpmFromTar (none, bpm), -1);
+        }
+
         beginTest ("gain dB <-> sound.amplitude");
         {
             expectEquals (dbToAmplitude (0.0f), 100);
