@@ -136,6 +136,17 @@ private:
     // auto send: ostatnio widziana ścieżka pliku każdego pada (wątek wiadomości)
     std::array<juce::String, pm::numPads> autoSendPaths;
     bool autoSendReady = false;
+
+    // gain / pitch / pan pada -> urządzenie (sync w obie strony): wysyłane, gdy zmiana w oknie ustoi się ~0,4 s
+    struct PadKnobs
+    {
+        float gain = 0.0f, pitch = 0.0f, pan = 0.0f;
+        bool operator== (const PadKnobs& o) const noexcept { return gain == o.gain && pitch == o.pitch && pan == o.pan; }
+    };
+    std::array<PadKnobs, pm::numPads> knobsSent, knobsSeen;
+    std::array<int, pm::numPads> knobsSeenTick {};
+    PadKnobs knobsOf (int pad) const;
+    void checkKnobSend();
     void checkAutoSend();
     std::array<std::atomic<float>*, pm::numGroups> pMute {}, pSolo {};
 

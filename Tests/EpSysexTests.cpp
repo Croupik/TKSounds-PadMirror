@@ -90,6 +90,15 @@ public:
             expectEquals ((int) jsonNumber ("{\"sym\":0}", "active", -1), -1);
             expectEquals (putPayloadBytes (512), 433);
         }
+
+        beginTest ("gain dB <-> sound.amplitude");
+        {
+            expectEquals (dbToAmplitude (0.0f), 100);
+            expectEquals (dbToAmplitude (-90.0f), 0);
+            expectEquals (dbToAmplitude (12.0f), 200);
+            for (int a : { 10, 25, 50, 75, 100, 120, 150 })
+                expect (std::abs (dbToAmplitude (amplitudeToDb (a)) - a) <= 1, juce::String (a));
+        }
     }
 };
 

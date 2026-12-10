@@ -178,10 +178,12 @@ void PadMirrorProcessor::timerCallback()
         s.gate = pl.gate ? 1 : 0;
         s.trimStart = pl.trimStart;
         s.trimEnd = pl.trimEnd;
+        knobsSent[(size_t) pl.pad] = knobsSeen[(size_t) pl.pad] = knobsOf (pl.pad);   // z urządzenia - nie odsyłamy
         library.sendChangeMessage();
     }
 
     checkAutoSend();
+    checkKnobSend();
 
     // Lista portów / podłączenie / ponowienie otwarcia co 2 s.
     if (++timerTicks % 80 == 0)
@@ -225,8 +227,63 @@ bool PadMirrorProcessor::uploadPadToDevice (int pad)
     job.deviceName = bridge.getStatus().deviceName;
     job.trimStart = library.settings (pad).trimStart.load();
     job.trimEnd = library.settings (pad).trimEnd.load();
+    const auto k = knobsOf (pad);
+    job.writeSettings = true;       // gain / pitch / pan z okna idą razem z samplem
+    job.gainDb = k.gain;
+    job.pitch = k.pitch;
+    job.pan = k.pan;
+    knobsSent[(size_t) pad] = knobsSeen[(size_t) pad] = k;
     uploader.enqueue (job);
     return true;
+}
+
+PadMirrorProcessor::PadKnobs PadMirrorProcessor::knobsOf (int pad) const
+{
+    const auto& s = library.settings (pad);
+    return { s.gainDb.load(), s.pitch.load(), s.pan.load() };
+}
+
+void PadMirrorProcessor::checkKnobSend()
+{
+    // Gain / pitch / pan zmienione w oknie (gałki, suwaki) -> ten sam pad w urządzeniu. Wysyłamy dopiero, gdy
+    // wartość ustoi się ~0,4 s (przeciąganie gałki nie zalewa urządzenia). Przy otwarciu sesji tylko zapamiętujemy.
+    const bool enabled = pSync->load() > 0.5f && timerTicks > 40;
+    for (int pad = 0; pad < pm::numPads; ++pad)
+    {
+        const auto k = knobsOf (pad);
+        auto& seen = knobsSeen[(size_t) pad];
+        auto& sent = knobsSent[(size_t) pad];
+        if (! enabled)
+        {
+            seen = sent = k;
+            continue;
+        }
+        if (! (k == seen))
+        {
+            seen = k;
+            knobsSeenTick[(size_t) pad] = timerTicks;
+            continue;
+        }
+        if (k == sent || timerTicks - knobsSeenTick[(size_t) pad] < 16)
+            continue;
+
+        sent = k;
+        const auto& s = library.settings (pad);
+        if (s.deviceSlot.load() <= 0 || library.getPadInfo (pad).state != pm::SampleLibrary::PadState::loaded)
+            continue;
+
+        pm::DeviceLink::Job job;
+        job.pad = pad;
+        job.trimOnly = true;
+        job.writeTrim = false;
+        job.writeSettings = true;
+        job.preferredSlot = s.deviceSlot.load();
+        job.deviceName = bridge.getStatus().deviceName;
+        job.gainDb = k.gain;
+        job.pitch = k.pitch;
+        job.pan = k.pan;
+        uploader.enqueue (job);
+    }
 }
 
 void PadMirrorProcessor::trimEditedOnPad (int pad)

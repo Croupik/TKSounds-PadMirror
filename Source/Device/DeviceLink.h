@@ -28,7 +28,10 @@ namespace pm
             int preferredSlot = 0;      // slot z poprzedniego uploadu tego pada (nadpisany tylko, gdy ma tę samą nazwę)
             juce::String deviceName;    // nazwa portu urządzenia z mostu (może być pusta)
             float trimStart = 0.0f, trimEnd = 1.0f;   // przycięcie pada (ułamek długości) -> sample.start / sample.end
-            bool trimOnly = false;      // tylko przycięcie pada (sampel już jest w slocie preferredSlot)
+            bool trimOnly = false;      // bez uploadu: tylko metadane pada (sampel już jest w slocie preferredSlot)
+            bool writeTrim = true;      // metadane: sample.start / sample.end
+            bool writeSettings = false; // metadane: gain / pitch / pan pada
+            float gainDb = 0.0f, pitch = 0.0f, pan = 0.0f;
             bool clearOnly = false;     // pad wyczyszczony w lustrze -> pad w urządzeniu bez dźwięku
         };
 
@@ -82,7 +85,7 @@ namespace pm
         bool upload (const Job& job);
         bool sendTrim (const Job& job);
         bool sendClear (const Job& job);
-        juce::Result writePadTrim (int projectFileId, int pad, int slot, float trimStart, float trimEnd, size_t frames);
+        juce::Result writePadMeta (int projectFileId, int pad, int slot, const Job& job, size_t frames);
         void poll();
         bool ensureOpen (const juce::String& deviceName);
         void closeClient();

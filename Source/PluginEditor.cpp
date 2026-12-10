@@ -106,7 +106,7 @@ MirrorPanel::MirrorPanel (PadMirrorProcessor& p)
         pad.onSelect = [this] (int padIndex) { selectPad (padIndex); };
         pad.onPress = [this] (int padIndex, bool down) { processor.sendUiNote (pm::noteForPad (padIndex), down); };
         pad.onFileDropped = [this] (int padIndex, const juce::File& f) { library.loadFile (padIndex, f); selectPad (padIndex); };
-        pad.onDoubleClick = [this] (int padIndex) { chooseFile (padIndex); };
+        // podwójne kliknięcie padu nic nie robi (decyzja użytkownika 2026-12-10: otwieranie pliku przeszkadzało przy graniu)
         pad.onMenu = [this] (int padIndex) { showPadMenu (padIndex); };
     }
 

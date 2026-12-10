@@ -58,8 +58,20 @@ namespace pm
                     // ten pad już czeka: nowsze przycięcie wygrywa, upload zostaje uploadem
                     if (job.trimOnly && ! j.clearOnly)
                     {
-                        j.trimStart = job.trimStart;
-                        j.trimEnd = job.trimEnd;
+                        // tylko metadane: dopisz do czekającego zadania (upload wyśle je razem z samplem)
+                        if (job.writeTrim)
+                        {
+                            j.writeTrim = true;
+                            j.trimStart = job.trimStart;
+                            j.trimEnd = job.trimEnd;
+                        }
+                        if (job.writeSettings)
+                        {
+                            j.writeSettings = true;
+                            j.gainDb = job.gainDb;
+                            j.pitch = job.pitch;
+                            j.pan = job.pan;
+                        }
                     }
                     else
                         j = job;
@@ -285,7 +297,7 @@ namespace pm
         if (r.wasOk())
             r = ep.assignPad (projectFileId, job.pad, slot);
         if (r.wasOk())
-            r = writePadTrim (projectFileId, job.pad, slot, job.trimStart, job.trimEnd, pcm.size() / 2);
+            r = writePadMeta (projectFileId, job.pad, slot, job, pcm.size() / 2);
         if (r.failed())
             return fail (juce::String::fromUTF8 ("sample in slot ") + juce::String (slot)
                          + juce::String::fromUTF8 (", but not assigned to pad: ") + r.getErrorMessage());
@@ -461,21 +473,38 @@ namespace pm
     }
 
     //==============================================================================================
-    juce::Result DeviceLink::writePadTrim (int projectFileId, int pad, int slot, float trimStart, float trimEnd, size_t frames)
+    juce::Result DeviceLink::writePadMeta (int projectFileId, int pad, int slot, const Job& job, size_t frames)
     {
-        if (frames == 0)
+        std::string json;
+        auto add = [&json] (const std::string& kv) { json += (json.empty() ? "{" : ",") + kv; };
+
+        if (job.writeTrim && frames > 0)
+        {
+            const auto s0 = (long long) juce::jlimit (0.0, (double) frames - 1.0, std::floor ((double) job.trimStart * (double) frames));
+            const auto s1 = (long long) juce::jlimit ((double) s0 + 1.0, (double) frames, std::ceil ((double) job.trimEnd * (double) frames));
+            add ("\"sample.start\":" + std::to_string (s0));
+            add ("\"sample.end\":" + std::to_string (s1));
+        }
+        if (job.writeSettings)
+        {
+            // gain -> sound.amplitude (krzywa 2.5.1), pitch w półtonach, pan -16..16
+            const double pitch = std::round (juce::jlimit (-24.0, 24.0, (double) job.pitch) * 10.0) / 10.0;
+            add ("\"sound.amplitude\":" + std::to_string (ep::dbToAmplitude (job.gainDb)));
+            add ("\"sound.pitch\":" + juce::String (pitch, 1).toStdString());
+            add ("\"sound.pan\":" + std::to_string (juce::roundToInt (juce::jlimit (-1.0f, 1.0f, job.pan) * 16.0f)));
+        }
+        if (json.empty())
             return juce::Result::ok();
-        const auto s0 = (long long) juce::jlimit (0.0, (double) frames - 1.0, std::floor ((double) trimStart * (double) frames));
-        const auto s1 = (long long) juce::jlimit ((double) s0 + 1.0, (double) frames, std::ceil ((double) trimEnd * (double) frames));
-        auto r = client->client.setMetadata (ep::padFid (projectFileId, pad),
-                                             "{\"sample.start\":" + std::to_string (s0) + ",\"sample.end\":" + std::to_string (s1) + "}");
+        json += "}";
+
+        auto r = client->client.setMetadata (ep::padFid (projectFileId, pad), json);
 
         // sync nie traktuje własnej zmiany jako zmiany w urządzeniu
         if (r.wasOk() && projectFileId == lastProject)
         {
-            std::string json;
-            if (client->client.getMetadata (ep::padFid (projectFileId, pad), {}, json).wasOk())
-                lastJson[(size_t) pad] = json;
+            std::string now;
+            if (client->client.getMetadata (ep::padFid (projectFileId, pad), {}, now).wasOk())
+                lastJson[(size_t) pad] = now;
             lastSlot[(size_t) pad] = slot;
         }
         return r;
@@ -488,7 +517,7 @@ namespace pm
         if (slot < minDeviceSlot || slot > maxDeviceSlot)
             return true;
 
-        setStatus ("trim -> device...", false, job.pad);
+        setStatus ("pad settings -> device...", false, job.pad);
         if (! ensureOpen (job.deviceName))
         {
             setStatus (juce::String::fromUTF8 ("cannot connect to device (usb midi)"), true, job.pad);
@@ -517,12 +546,12 @@ namespace pm
             r = ep.padSlot (project, job.pad, padSlot);
         if (r.wasOk() && padSlot != slot)
         {
-            setStatus ("pad " + padName (job.pad) + ": device plays another sound - trim not sent", false, job.pad);
+            setStatus ("pad " + padName (job.pad) + ": device plays another sound - not sent", false, job.pad);
             return true;
         }
 
         if (r.wasOk())
-            r = frames > 0 ? writePadTrim (project, job.pad, slot, job.trimStart, job.trimEnd, frames)
+            r = (frames > 0 || ! job.writeTrim) ? writePadMeta (project, job.pad, slot, job, frames)
                            : juce::Result::fail ("slot " + juce::String (slot) + " not found");
         if (r.failed())
         {
@@ -530,7 +559,7 @@ namespace pm
             return false;
         }
 
-        setStatus ("pad " + padName (job.pad) + ": trim sent", false, job.pad);
+        setStatus ("pad " + padName (job.pad) + (job.writeTrim ? ": trim" : ": gain / pitch") + " sent to device", false, job.pad);
         return true;
     }
 

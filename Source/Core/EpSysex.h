@@ -83,4 +83,7 @@ namespace pm::ep
 
     /** Głośność pada (sound.amplitude, 100 = jedność) -> dB. Krzywa zmierzona na 2.5.1 (kmorrill, measured-curves). */
     float amplitudeToDb (double amplitude) noexcept;
+
+    /** Odwrotność amplitudeToDb: dB -> sound.amplitude (0..200, liczba całkowita). */
+    int dbToAmplitude (float db) noexcept;
 }
