@@ -39,6 +39,7 @@ public:
         const double t0 = hiResNowMs() + 20.0;
         juce::Random rng (7);
         double noteSendAt = 0.0;
+        double firstBlockWrittenAt = 0.0;
 
         for (int b = 0; b < (int) (2000.0 / blockMs); ++b)
         {
@@ -53,6 +54,9 @@ public:
             ts.ppq = b * block / (sr * 60.0 / bpm);
             ts.blockWallMs = ideal;
             transport.write (ts);
+
+            if (b == 0)
+                firstBlockWrittenAt = hiResNowMs();
 
             if (b == 100)
             {
@@ -85,16 +89,26 @@ public:
         expectEquals (stops, 1);
         expect (ticks.size() > 80, "expected ~96 ticks in 2 s, got " + juce::String ((int) ticks.size()));
 
+        // Tick 0 is due at the first block's start (ppq 0), but the clock thread only learns about playback when
+        // that block's transport arrives, i.e. after the host's call delay (here 0-3 ms plus the test thread's own
+        // wake-up lateness, which is several ms on macOS). So tick 0 is checked against that arrival, and the
+        // jitter below starts from tick 1.
+        if (! ticks.empty())
+        {
+            logMessage ("first tick sent " + juce::String (ticks[0] - firstBlockWrittenAt, 3) + " ms after the first block arrived");
+            expect (ticks[0] - firstBlockWrittenAt < 1.5, "first tick too late after the first block");
+        }
+
         double sum = 0.0, maxDev = 0.0;
         const double expected = msPerTick (bpm);
-        for (size_t i = 1; i < ticks.size(); ++i)
+        for (size_t i = 2; i < ticks.size(); ++i)
         {
             const double d = ticks[i] - ticks[i - 1];
             sum += d;
             maxDev = juce::jmax (maxDev, std::abs (d - expected));
         }
 
-        const double mean = sum / (double) (ticks.size() - 1);
+        const double mean = sum / (double) (ticks.size() - 2);
         logMessage ("ticks " + juce::String ((int) ticks.size()) + ", mean interval " + juce::String (mean, 3)
                     + " ms (expected " + juce::String (expected, 3) + "), max deviation " + juce::String (maxDev, 3) + " ms");
 
