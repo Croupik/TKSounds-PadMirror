@@ -27,8 +27,14 @@ bez logo i nazw producenta urządzenia.
 
 ## Instalacja (Windows)
 
-Pobierz instalator z [`Installer/Output`](Installer/Output) (`TKSounds_PadMirror_<wersja>_Setup.exe`) i uruchom go.
-Instaluje plugin VST3 do `C:\Program Files\Common Files\VST3`, a do wyboru także wersję Standalone i skrypt kontrolera
+Pobierz z **[Releases](https://github.com/Croupik/TKSounds-PadMirror/releases/latest)**:
+
+- `TKSounds_PadMirror_<wersja>_Setup.exe` (instalator, jest też w [`Installer/Output`](Installer/Output)), albo
+- `TKSounds_PadMirror_<wersja>_Windows_VST3.zip` (wersja przenośna, bez instalatora): skopiuj `TKSounds PadMirror.vst3` do
+  `C:\Program Files\Common Files\VST3` (potrzebne uprawnienia administratora) i przeskanuj pluginy w DAW; w ZIP-ie są też
+  Standalone i skrypt FL Studio (`INSTALL.txt`).
+
+Instalator instaluje plugin VST3 do `C:\Program Files\Common Files\VST3`, a do wyboru także wersję Standalone i skrypt kontrolera
 FL Studio. Instalator nie jest podpisany cyfrowo, więc Windows SmartScreen może ostrzec: *Więcej informacji › Uruchom mimo to*.
 Odinstalowanie: *Ustawienia › Aplikacje*.
 
