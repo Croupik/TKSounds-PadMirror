@@ -18,6 +18,7 @@ namespace pm::ep
 {
     constexpr uint8_t productEp133 = 0x33;
     constexpr uint8_t productEp40  = 0x3c;    // EP-40 riddim (kmorrill/ep-series-sysex); EP-1320: jak EP-133 (niepotwierdzone)
+    constexpr uint8_t cmdGreet     = 0x01;     // informacje o urządzeniu (tekst "klucz:wartość;...")
     constexpr uint8_t cmdFile      = 0x05;
 
     constexpr int soundsNode       = 1000;      // /sounds, dzieci = sloty 1..999 (fid = numer slotu)
@@ -29,13 +30,14 @@ namespace pm::ep
     std::vector<uint8_t> unpack7 (const uint8_t* encoded, size_t size);
 
     /** Pełna ramka F0 ... F7 żądania FILE (id 12-bitowe). */
-    std::vector<uint8_t> buildFileRequest (int requestId, const std::vector<uint8_t>& rawPayload, uint8_t product = productEp133);
+    std::vector<uint8_t> buildFileRequest (int requestId, const std::vector<uint8_t>& rawPayload, uint8_t product = productEp133,
+                                           uint8_t command = cmdFile);
 
     enum class Match { none, response, debugFrame };
 
     /** Rozpoznaje odpowiedź na żądanie. data = bajty SysEx BEZ F0 / F7 (jak juce::MidiMessage::getSysExData). */
     Match matchResponse (const uint8_t* data, size_t size, int requestId, int& status,
-                         std::vector<uint8_t>& payload, std::string& debugText);
+                         std::vector<uint8_t>& payload, std::string& debugText, uint8_t command = cmdFile);
 
     /** Ile surowych bajtów mieści jedna strona zapisu dla rozmiaru porcji podanego przez urządzenie. */
     int putPayloadBytes (int deviceChunkSize) noexcept;
@@ -86,4 +88,12 @@ namespace pm::ep
 
     /** Odwrotność amplitudeToDb: dB -> sound.amplitude (0..200, liczba całkowita). */
     int dbToAmplitude (float db) noexcept;
+
+    /** Tempo projektu z jego pliku (TAR z pliku projektu 3000 + 1000 * (n - 1)): plik "settings", float32
+        little-endian na bajcie 4 (wg ep133-mcp, OS 2.5.1). tar może być tylko początkiem pliku.
+        Zwraca 1 = znalezione (bpm), 0 = potrzeba więcej danych, -1 = w tym pliku nie ma tempa. */
+    int projectBpmFromTar (const std::vector<uint8_t>& tar, float& bpm) noexcept;
+
+    /** Zmienia tempo w pliku "settings" całego TAR-u projektu (20..400). false = brak pliku settings. */
+    bool setProjectBpmInTar (std::vector<uint8_t>& tar, float bpm) noexcept;
 }

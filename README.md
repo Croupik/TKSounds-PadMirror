@@ -176,8 +176,15 @@ a sample), `ep-unnamed` (slots without a name), `ep-events <s>` (listen for even
 
 The **clock** switch (bottom bar) sends 24 PPQN MIDI clock plus start/stop following the DAW tempo and transport,
 in *port* mode. The clock runs on its own high-priority thread (it never blocks audio).
+While the device sends its own clock (it leads, e.g. setting 102) the plugin switches its **clock** off (the switch shows "clock (ep)"): with it on the device reset when it saved a recorded pattern.
 Start is sent right before the first clock tick. When the DAW stops playing (or stops processing
 audio), the plugin sends stop.
+
+**Device tempo.** With *sync with <model>* on, the plugin reads the tempo of the active project from the device (SysEx)
+when you click **sync tempo**, which also sends the DAW tempo to the device first (it reads the whole project file, which keeps the device busy, so it is not polled) and shows it on the display (`bpm 120.0 ep  92.0`: DAW, then device). The plugin cannot change the DAW tempo.
+The other way is **experimental**: when you change the tempo in the DAW (and it stays put for ~1 s), the plugin writes it to
+the active device project. The device keeps the tempo in the project file, so the plugin reads the whole project and writes it
+back with the new tempo (like *load project* in Sample Tool; tested on OS 2.6.1). Back up your projects first.
 
 ### Latency compensation
 
@@ -227,7 +234,7 @@ Since firmware 2.5 the device works as a class-compliant USB audio interface (st
 
 ## Sync with the device: sync with <model> (experimental)
 
-One switch, **sync with <model>** (bottom bar, on by default), works in both directions. Device -> plugin: the every ~2 s the plugin reads, over SysEx, the assignments of the
+One switch, **sync with <model>** (bottom bar, on by default), works in both directions. Device -> plugin: every ~2 s (paused from play to stop, on the device or in the DAW) the plugin reads, over SysEx, the assignments of the
 48 pads in the device's **active project** (about 0.3 s for all of them). When you assign a different sound to a pad on the
 device or change its settings, the mirror updates by itself:
 
@@ -246,8 +253,26 @@ changed on the waveform is sent as the pad's start / end, and a pad cleared with
 (only the pad assignment is removed; the sound stays in the device library). Knobs (gain, pitch, pan) are not sent; the next
 change of that pad on the device overwrites the mirror. Next to the switch: the project and the number of pads
 with sound, or an error (e.g. no device, retried every 5 s). Turn sync off while you use the browser sample tool
-(the device handles one such session at a time). Not synced: envelope (attack / release), time stretch, loops, effects,
-mute groups.
+(the device handles one such session at a time). Envelope (attack / release) and mute groups are read into the mirror (approximate); not synced: time stretch,
+loops, effects.
+
+## Device tools (sync on)
+
+The **device tools** button in the header opens a window that works over the same SysEx link as sync:
+
+- **Projects p1-p9** - makes the project active on the device.
+- **Patterns -> MIDI** - every pattern of the active project (and the song built from the scenes) as a row;
+  drag a row into the DAW to get a `.mid` file (96 PPQN, project tempo, notes 36-83 = pads, like the MIDI map).
+  Files are kept in `%APPDATA%\TKSounds\PadMirror\Patterns`.
+- **MIDI file -> new pattern (experimental)** - drop a `.mid` on the window: notes 36-83 become a new pattern
+  (first free number) in every group that has notes. The whole project file is rewritten on the device,
+  so back the project up first.
+- **Backup** - all project files (`.tar`) and optionally every sample (WAV + JSON) to
+  `Documents\TKSounds PadMirror Backups\<date>`.
+
+The display shows the model and OS version (`dev: ep-133 os 2.6.1`), a pad hit on the device is selected in the
+window while the DAW is stopped, and the mirror plays the pad's attack / release / choke group from the device
+(times are approximate; the device's time-stretch is not reproduced).
 
 ## Sending samples to the device (experimental)
 
@@ -288,6 +313,41 @@ On OS 2.6 it was tested here on hardware (2026-12-09): reading the sample list a
 slot, assigning to a pad (`sym` metadata), playback (USB audio measurement), downloading and pad sync. Code:
 `Source/Core/EpSysex.*` (frames, packed7, tests in `Tests/EpSysexTests.cpp`), `Source/Device/EpFileClient.*` (session),
 `EpAudio.*` (conversion), `DeviceLink.*` (background queue and sync).
+
+## Troubleshooting / FAQ
+
+Version 0.3.0 brought many changes in a short time, so it may still contain bugs. If something below does not help,
+please open an issue with your device model, OS version (shown on the display as `dev: ep-133 os 2.6.1`), DAW and what you did.
+
+**The device froze or restarted while sync was on.** Switch the device off and on, then turn *sync* on again.
+Sync pauses from play to stop (on the device or in the DAW) and reads the whole project only when you click
+**sync tempo** or open **device tools**. If it keeps happening, turn *sync* off and tell us what you were doing.
+
+**The device restarts when it saves a pattern I recorded.** This happened when the device led the clock (it sends clock
+and starts the DAW, setting 102) and the plugin's **clock** was on. The plugin now turns its clock off by itself when it
+receives the device's clock (the switch shows `clock (ep)`). Use the plugin clock only when the DAW leads the device (setting 101).
+
+**Sync shows `no device (or busy) - retrying`.** The device is not connected, is busy (playing, recording, saving) or
+another program uses its SysEx connection (e.g. the browser sample tool). Sync retries every few seconds; close the other tool.
+
+**Sync shows `paused while the device plays`.** Normal: nothing is read or written while the device or the DAW plays.
+Changes made in the meantime (knobs, samples, tempo, device tools) are sent about 3 s after stop.
+
+**The `ep` tempo on the display is old.** The device tempo is read only when you click **sync tempo**
+(it also sends the DAW tempo to the device first).
+
+**Pads still play on the device with clock off.** Normal: **clock** only sends MIDI clock and start/stop.
+Notes from the pads, the keyboard and the piano roll always go to the device.
+
+**Patterns are missing or empty in device tools.** The list is read when you open the window: close and open it
+again after recording a new pattern. Projects without patterns show an empty list.
+
+**A MIDI file dropped as a new pattern does not appear on the device (experimental).** Only notes 36-83 are used
+(36 = pad `.` of group A, see the MIDI map), up to 255 notes per group, first free pattern number in each group.
+The whole project file is rewritten, so back up first (**backup projects**) and test on a spare project.
+
+**The mirror sounds different from the device.** Attack, release and choke groups are approximate; time stretch,
+loops and effects of the device are not reproduced.
 
 ## Project structure
 

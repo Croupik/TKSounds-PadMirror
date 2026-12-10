@@ -5,6 +5,8 @@
 #include <deque>
 #include "Core/PadMap.h"
 
+namespace pm::ep { class EpFileClient; }
+
 // Połączenie z systemem plików urządzenia przez SysEx (EKSPERYMENTALNE - protokół nieoficjalny, opis: Core/EpSysex.h,
 // sprawdzony na systemie 2.6). Jeden wątek tła, jedna sesja naraz:
 //
@@ -47,6 +49,8 @@ namespace pm
             float gainDb = 0.0f, pitch = 0.0f, pan = 0.0f;
             float trimStart = 0.0f, trimEnd = 1.0f;
             bool gate = false;
+            int attack = 0, release = 255;
+            bool choke = false;
         };
 
         struct Status
@@ -77,6 +81,38 @@ namespace pm
         /** Folder pamięci podręcznej sampli pobranych z urządzenia. */
         static juce::File getCacheFolder();
 
+        /** Tempo aktywnego projektu w urządzeniu, czytane w każdym przebiegu sync (0 = nieznane / sync wyłączony). */
+        float getProjectBpm() const noexcept { return projectBpm.load (std::memory_order_relaxed); }
+
+        /** Tempo DAW-a -> aktywny projekt w urządzeniu (przy włączonym sync; nowsze żądanie zastępuje czekające). */
+        void requestTempo (float bpm);
+
+        /** Model i wersja systemu urządzenia z GREET ("EP-133 os 2.6.1"), pusty = nieznane. */
+        juce::String getDeviceInfo() const;
+
+        /** Ostatnio odczytany plik projektu (TAR) i jego numer 1..9; zwraca licznik zmian (0 = jeszcze nic). */
+        int getProjectTar (std::vector<uint8_t>& out, int& projectNumber) const;
+        /** Odczyt pliku projektu przy najbliższym przebiegu sync (okno narzędzi). */
+        void requestProjectRead() noexcept { projectReadWanted.store (true); }
+        /** Urządzenie właśnie zagrało nutę (wątek audio). Podczas grania / nagrywania pattern na urządzeniu nie
+            odpowiada na pliki SysEx na czas - sync czeka, aż urządzenie ucichnie na kilka sekund. */
+        void noteDeviceActivity() noexcept { lastDeviceActivityMs.store (juce::Time::getMillisecondCounter(), std::memory_order_relaxed); }
+        /** Play / stop z urządzenia (MIDI start / continue / stop). Od play do stopu sync nie odpytuje urządzenia. */
+        void setDeviceTransport (bool playing) noexcept { deviceTransportPlaying.store (playing); noteDeviceActivity(); }
+
+        /** Zadanie na urządzeniu w wątku tła (przy włączonym sync, po kolei, przed odczytem padów). */
+        struct TaskContext
+        {
+            ep::EpFileClient& client;
+            int project;                                    // fid aktywnego projektu
+            std::function<void (const juce::String&)> progress;
+            juce::String doneText;                          // komunikat po sukcesie
+            bool projectChanged = false;                    // true = odczytaj pady od nowa
+        };
+        using Task = std::function<juce::Result (TaskContext&)>;
+        void runTask (const juce::String& label, Task task);
+        bool hasTasks() const;
+
         /** Model urządzenia -> bajt produktu SysEx (wątek wiadomości; działa od następnej ramki). */
         void setSysexProduct (uint8_t product);
 
@@ -85,6 +121,9 @@ namespace pm
         bool upload (const Job& job);
         bool sendTrim (const Job& job);
         bool sendClear (const Job& job);
+        bool sendTempo (float bpm);
+        bool runNextTask();
+        void storeProjectTar (int project, const std::vector<uint8_t>& tar);
         juce::Result writePadMeta (int projectFileId, int pad, int slot, const Job& job, size_t frames);
         void poll();
         bool ensureOpen (const juce::String& deviceName);
@@ -104,6 +143,12 @@ namespace pm
         bool syncRestart = false;
         std::array<int, numPads> startSlots {};
         juce::String syncDeviceName;
+        float pendingTempo = 0.0f;
+        std::deque<std::pair<juce::String, Task>> tasks;
+        bool taskRunning = false;
+        juce::String deviceInfo;
+        std::vector<uint8_t> projectTar;
+        int projectTarNumber = 0, projectTarVersion = 0;
 
         // tylko wątek tła
         std::unique_ptr<class EpFileClientHolder> client;
@@ -112,5 +157,10 @@ namespace pm
         std::array<int, numPads> lastSlot {};
         std::array<juce::String, numPads> lastFile;
         double nextPollMs = 0.0;
+        bool pausedForPlay = false;   // wątek urządzenia
+        std::atomic<float> projectBpm { 0.0f };
+        std::atomic<bool> projectReadWanted { false };
+        std::atomic<juce::uint32> lastDeviceActivityMs { 0 };
+        std::atomic<bool> deviceTransportPlaying { false };
     };
 }

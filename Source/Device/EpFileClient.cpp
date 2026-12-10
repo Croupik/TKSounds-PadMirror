@@ -63,7 +63,7 @@ namespace pm::ep
         std::vector<uint8_t> payload;
         std::string debug;
         const auto match = matchResponse (m.getSysExData(), (size_t) m.getSysExDataSize(), pendingId < 0 ? 0 : pendingId,
-                                          status, payload, debug);
+                                          status, payload, debug, pendingCommand);
 
         if (match == Match::debugFrame)
         {
@@ -98,7 +98,7 @@ namespace pm::ep
         return juce::Result::ok();
     }
 
-    juce::Result EpFileClient::request (const std::vector<uint8_t>& raw, std::vector<uint8_t>& payload, int timeoutMs)
+    juce::Result EpFileClient::request (const std::vector<uint8_t>& raw, std::vector<uint8_t>& payload, int timeoutMs, uint8_t command)
     {
         if (output == nullptr)
             return juce::Result::fail ("port closed");
@@ -110,12 +110,13 @@ namespace pm::ep
                 return juce::Result::fail (juce::String::fromUTF8 ("device reports an error: ") + juce::String (debugText).trim());
             id = nextRequestId++ & 0x0FFF;
             pendingId = id;
+            pendingCommand = command;
             gotResponse = false;
             pendingPayload.clear();
             responseEvent.reset();
         }
 
-        const auto frame = buildFileRequest (id, raw, product.load());
+        const auto frame = buildFileRequest (id, raw, product.load(), command);
         output->sendMessageNow (juce::MidiMessage (frame.data(), (int) frame.size()));
 
         const bool signalled = responseEvent.wait (timeoutMs);
@@ -140,6 +141,20 @@ namespace pm::ep
         return juce::Result::ok();
     }
 
+    juce::Result EpFileClient::greet (juce::String& info)
+    {
+        std::vector<uint8_t> p;
+        auto r = request ({}, p, 2000, cmdGreet);
+        if (r.failed())
+            return r;
+        std::string text;
+        for (auto b : p)
+            if (b >= 0x20 && b < 0x7F)
+                text += (char) b;
+        info = juce::String (text);
+        return juce::Result::ok();
+    }
+
     juce::Result EpFileClient::init (bool write, int* chunkSize)
     {
         std::vector<uint8_t> p;
@@ -156,11 +171,16 @@ namespace pm::ep
 
     juce::Result EpFileClient::listSounds (std::vector<Node>& out)
     {
+        return listChildren (soundsNode, out);
+    }
+
+    juce::Result EpFileClient::listChildren (int node, std::vector<Node>& out)
+    {
         out.clear();
         for (int page = 0; page < 200; ++page)
         {
             std::vector<uint8_t> p;
-            auto r = request (listNodes (page, soundsNode), p);
+            auto r = request (listNodes (page, node), p);
             if (r.failed())
                 return r;
             if (! parseListPage (p, page, out))
@@ -265,8 +285,45 @@ namespace pm::ep
         return r;
     }
 
+    juce::Result EpFileClient::writeProject (int project, const std::vector<uint8_t>& tar)
+    {
+        if (project < projectFid (1) || project > projectFid (99) || (project - 3000) % 1000 != 0 || tar.empty())
+            return juce::Result::fail ("bad project");
+
+        int chunk = 512;
+        auto r = init (true, &chunk);
+        if (r.failed())
+            return r;
+
+        const int perPage = putPayloadBytes (chunk);
+        char nodeName[8];
+        std::snprintf (nodeName, sizeof (nodeName), "%02d", (project - 3000) / 1000 + 1);
+
+        std::vector<uint8_t> p;
+        r = request (putOpen (project, projectsNode, (uint32_t) tar.size(), nodeName, 0x06), p, 15000);
+        if (r.failed())
+            return juce::Result::fail ("project open: " + r.getErrorMessage());
+
+        int page = 0;
+        for (size_t offset = 0; offset < tar.size(); offset += (size_t) perPage, ++page)
+        {
+            const size_t n = juce::jmin ((size_t) perPage, tar.size() - offset);
+            r = request (putData (page, tar.data() + offset, n), p, 15000);
+            if (r.failed())
+                return juce::Result::fail (r.getErrorMessage() + juce::String::fromUTF8 (" (page ") + juce::String (page) + ")");
+            juce::Thread::sleep (6);
+        }
+
+        r = request (putData (page, nullptr, 0), p, 15000);
+        if (r.failed())
+            return r;
+        juce::Thread::sleep (50);
+        return init (false);
+    }
+
     juce::Result EpFileClient::readFile (int fid, std::vector<uint8_t>& data, PageProgress progress)
     {
+        // Zawsze do końca pliku: odczyt przerwany w połowie zawiesza urządzenie przy następnym otwarciu (err 8200, OS 2.6.1).
         data.clear();
         std::vector<uint8_t> p;
         auto r = request (getOpen (fid), p);

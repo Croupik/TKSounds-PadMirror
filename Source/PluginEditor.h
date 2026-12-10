@@ -61,11 +61,13 @@ private:
     juce::ToggleButton clockToggle { "clock" }, monitorToggle { "monitor device" }, multiOutToggle { "multi-out" },
                        syncToggle { "sync with device" };
     juce::Label syncStatus;
+    juce::TextButton syncTempoButton { "sync tempo" };
     juce::Slider delay, level;
     juce::Label delayLabel, levelLabel;
     std::unique_ptr<SliderAttachment> delayAttachment, levelAttachment;
 
-    juce::TextButton scaleButton { "100%" }, helpButton { "?" };
+    juce::TextButton scaleButton { "100%" }, helpButton { "?" }, toolsButton { "device tools" };
+    juce::Component::SafePointer<juce::CallOutBox> toolsBox;
     juce::ComboBox modelBox;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> modelAttachment;
     pm::ui::HelpOverlay help;

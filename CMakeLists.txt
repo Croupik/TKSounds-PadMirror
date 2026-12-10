@@ -11,7 +11,7 @@
 
 cmake_minimum_required(VERSION 3.22)
 
-project(PADMIRROR VERSION 0.2.1 LANGUAGES C CXX)
+project(PADMIRROR VERSION 0.3.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -113,7 +113,8 @@ target_link_libraries(PadMirrorTests
 # --- Sprawdzenie na sprzęcie (Tools/Probe): MIDI do / z urządzenia + pomiar jego USB audio --------------
 juce_add_console_app(PadMirrorProbe PRODUCT_NAME "PadMirrorProbe")
 target_sources(PadMirrorProbe PRIVATE Tools/Probe/ProbeMain.cpp Source/Midi/MidiBridge.cpp Source/Midi/PreciseTime.cpp
-    Source/Core/EpSysex.cpp Source/Device/EpFileClient.cpp Source/Device/EpAudio.cpp Source/Device/DeviceLink.cpp)
+    Source/Core/EpSysex.cpp Source/Core/EpProject.cpp Source/Device/EpFileClient.cpp Source/Device/EpAudio.cpp
+    Source/Device/DeviceLink.cpp Source/Device/EpPatternIO.cpp)
 target_include_directories(PadMirrorProbe PRIVATE Source)
 target_compile_definitions(PadMirrorProbe PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
 target_link_libraries(PadMirrorProbe

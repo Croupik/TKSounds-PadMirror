@@ -60,12 +60,27 @@ public:
     juce::String chopPad (int pad, bool transients, int count);
     static juce::File getChopFolder();
 
+    // --- narzędzia urządzenia (SysEx, przy włączonym sync; wątek wiadomości, praca w tle) ---------------
+    /** Przełącza aktywny projekt urządzenia (1..9). */
+    void switchDeviceProject (int number);
+    /** Plik MIDI -> nowe patterny w aktywnym projekcie urządzenia (EKSPERYMENT: zapis pliku projektu). */
+    void sendMidiToDevicePatterns (const juce::File& midiFile);
+    /** Kopia zapasowa: pliki projektów P1..P9 (.tar) i opcjonalnie wszystkie sample (WAV) do folderu z datą. */
+    void backupDevice (bool withSamples);
+    static juce::File getBackupFolder();
+    bool isSyncOn() const noexcept { return pSync->load() > 0.5f; }
+    /** Przycisk "sync tempo": tempo DAW-a -> urządzenie (z odczytem kontrolnym, który pokazuje tempo urządzenia);
+        bez tempa DAW-a (standalone) tylko odczyt tempa urządzenia. */
+    void syncTempoNow();
+
     /** Które busy wyjściowe host faktycznie włączył (dla UI). */
     pm::BusMask getEnabledBuses() const;
 
     /** Dla wyświetlacza (wątek wiadomości). */
     double getHostBpm() const noexcept      { return hostBpm.load (std::memory_order_relaxed); }
     bool isHostPlaying() const noexcept     { return hostPlaying.load (std::memory_order_relaxed); }
+    /** Urządzenie samo wysyła zegar - nasz clock jest wtedy wstrzymany. */
+    bool doesDeviceLeadClock() const noexcept { return deviceLeadsClock.load (std::memory_order_relaxed); }
 
     /** Pad kliknięty w oknie: nuta idzie i do urządzenia, i do lustra (wątek wiadomości). */
     void sendUiNote (int note, bool on);
@@ -114,6 +129,8 @@ private:
     std::array<uint8_t, 128> echoNoteOff {};
     static constexpr double echoWindowMs = 300.0;
     std::atomic<int> lastDevicePad { -1 };
+    std::atomic<juce::uint32> lastDeviceClockMs { 0 };   // ostatni clock / start z urządzenia
+    std::atomic<bool> deviceLeadsClock { false };
     std::atomic<uint32_t> deviceHits { 0 };
     juce::StringArray midiInLines;                // wątek wiadomości
 
@@ -147,6 +164,11 @@ private:
     std::array<int, pm::numPads> knobsSeenTick {};
     PadKnobs knobsOf (int pad) const;
     void checkKnobSend();
+
+    // tempo DAW-a -> projekt w urządzeniu: wysyłane po zmianie tempa w DAW, gdy ustoi się ~1 s
+    float tempoSeen = 0.0f, tempoSent = 0.0f;
+    int tempoSeenTick = 0;
+    void checkTempoSend();
     void checkAutoSend();
     std::array<std::atomic<float>*, pm::numGroups> pMute {}, pSolo {};
 
