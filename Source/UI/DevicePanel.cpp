@@ -14,7 +14,7 @@ namespace pm::ui
         for (auto* l : { &modeLabel, &portLabel, &channelLabel })
         {
             l->setFont (mono (11.5f));
-            l->setColour (juce::Label::textColourId, colours::inkSoft);
+            l->setColour (juce::Label::textColourId, buildTheme.inkSoft);
             addAndMakeVisible (*l);
         }
         modeLabel.setText ("midi out", juce::dontSendNotification);
@@ -52,7 +52,7 @@ namespace pm::ui
         addAndMakeVisible (status);
 
         midiIn.setFont (mono (11.0f));
-        midiIn.setColour (juce::Label::textColourId, colours::inkSoft);
+        midiIn.setColour (juce::Label::textColourId, buildTheme.inkSoft);
         midiIn.setMinimumHorizontalScale (0.7f);
         midiIn.setTooltip (juce::String::fromUTF8 ("last messages from the device (midi in) - play a pad"));
         addAndMakeVisible (midiIn);
@@ -112,7 +112,8 @@ namespace pm::ui
 
         const auto st = bridge.getStatus();
         const bool problem = st.state == MidiBridge::State::busy || st.state == MidiBridge::State::missing;
-        status.setColour (juce::Label::textColourId, problem ? colours::orange : colours::inkSoft);
+        const auto& colours = themeOf (*this);
+        status.setColour (juce::Label::textColourId, problem ? colours.orange : colours.inkSoft);
 
         if (status.getText() != st.message)
         {

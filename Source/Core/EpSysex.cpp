@@ -53,10 +53,10 @@ namespace pm::ep
         return out;
     }
 
-    std::vector<uint8_t> buildFileRequest (int requestId, const std::vector<uint8_t>& rawPayload)
+    std::vector<uint8_t> buildFileRequest (int requestId, const std::vector<uint8_t>& rawPayload, uint8_t product)
     {
         requestId &= 0x0FFF;
-        std::vector<uint8_t> f { 0xF0, 0x00, 0x20, 0x76, productEp133, 0x40,
+        std::vector<uint8_t> f { 0xF0, 0x00, 0x20, 0x76, (uint8_t) (product & 0x7F), 0x40,
                                  (uint8_t) ((0x40 | 0x20 | ((requestId >> 7) & 0x1F)) & 0x7F),
                                  (uint8_t) (requestId & 0x7F), cmdFile };
         const auto packed = pack7 (rawPayload.data(), rawPayload.size());
@@ -77,7 +77,7 @@ namespace pm::ep
             return Match::debugFrame;
         }
 
-        if (size < 9 || d[3] != productEp133 || d[4] != 0x40)
+        if (size < 9 || d[4] != 0x40)    // bajt produktu dowolny (EP-133 0x33, EP-40 0x3c, ...)
             return Match::none;
 
         requestId &= 0x0FFF;

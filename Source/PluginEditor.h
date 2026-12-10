@@ -59,14 +59,15 @@ private:
     std::vector<std::unique_ptr<ButtonAttachment>> buttonAttachments;
 
     juce::ToggleButton clockToggle { "clock" }, monitorToggle { "monitor device" }, multiOutToggle { "multi-out" },
-                       syncToggle { "sync from ep-133" },
-                       autoSendToggle { "auto send" };
+                       syncToggle { "sync with device" };
     juce::Label syncStatus;
     juce::Slider delay, level;
     juce::Label delayLabel, levelLabel;
     std::unique_ptr<SliderAttachment> delayAttachment, levelAttachment;
 
     juce::TextButton scaleButton { "100%" }, helpButton { "?" };
+    juce::ComboBox modelBox;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> modelAttachment;
     pm::ui::HelpOverlay help;
 
     std::unique_ptr<juce::FileChooser> chooser;
@@ -80,7 +81,8 @@ private:
     JUCE_DECLARE_NON_COPYABLE (MirrorPanel)
 };
 
-class PadMirrorEditor : public juce::AudioProcessorEditor
+class PadMirrorEditor : public juce::AudioProcessorEditor,
+                        private juce::Timer
 {
 public:
     explicit PadMirrorEditor (PadMirrorProcessor&);
@@ -90,11 +92,16 @@ public:
 
 private:
     void cycleScale();
+    void timerCallback() override;
+
+    /** Buduje panel od nowa w motywie wybranego modelu urządzenia (zmiana modelu = nowy wygląd okna). */
+    void buildPanel();
 
     PadMirrorProcessor& processor;
-    pm::ui::MirrorLookAndFeel lookAndFeel;
+    std::unique_ptr<pm::ui::MirrorLookAndFeel> lookAndFeel;
     juce::TooltipWindow tooltips { this, 600 };
-    MirrorPanel panel;
+    std::unique_ptr<MirrorPanel> panel;
+    int builtModel = -1;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (PadMirrorEditor)
 };

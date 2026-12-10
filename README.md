@@ -2,7 +2,9 @@
 
 *English | [Polski](README.pl.md)*
 
-A VST3 instrument (plus AU on macOS) for the Teenage Engineering EP-133 K.O. II sampler. It does two things at once:
+A VST3 instrument (plus AU on macOS) for the Teenage Engineering EP-series samplers: EP-133 K.O. II, EP-40 riddim
+and EP-1320 medieval (choose the model at the top of the window; the window takes the colours of that model).
+It does two things at once:
 
 1. **Control**: notes, CC, MIDI clock and start/stop go from the DAW track to the device; the device pads and
    recorded patterns play the mirror back (device OS 2.6+).
@@ -11,11 +13,25 @@ A VST3 instrument (plus AU on macOS) for the Teenage Engineering EP-133 K.O. II 
 
 On top of that it can exchange samples with the device over USB (experimental):
 
-- **send to ep-133 / auto send**: a file dropped on a pad goes to a free slot on the device and is assigned to the same pad,
-- **sync from ep-133**: a sound you assign to a pad on the device shows up in the plugin by itself.
+- **sync with <model>** (one switch, both ways): a file dropped on a pad goes to a free slot (700–899) on the device and is assigned
+  to the same pad, a sound you assign to a pad on the device shows up in the plugin, and a pad cleared in the plugin
+  becomes empty on the device,
+- **trim / chop**: start / end markers on the pad's waveform, and cutting a long sample into slices on the following pads.
 
 The plugin also works without the device connected (mirror only). The interface is PadMirror's own design, with no
 logos or names of the device maker.
+
+## Supported devices
+
+| Model | Pads / MIDI | Sample transfer and sync (SysEx) |
+|---|---|---|
+| EP-133 K.O. II | tested | tested (OS 2.5.1 / 2.6) |
+| EP-40 riddim | same note map as EP-133 (official guide) | same file protocol with product byte `0x3c` (documented by kmorrill/ep-series-sysex), **not tested with PadMirror** |
+| EP-1320 medieval | uses the EP-133 settings | uses the EP-133 settings |
+
+> **Note on EP-1320:** I am not sure the EP-1320 is compatible. Its official guide does not publish a pad note map
+> or SysEx, and the community protocol documentation does not cover it, so PadMirror simply uses the EP-133
+> configuration. Please report whether it works.
 
 ## Installing (Windows)
 
@@ -196,22 +212,22 @@ Since firmware 2.5 the device works as a class-compliant USB audio interface (st
 ## Samples in the mirror
 
 - Drag a WAV / AIFF / FLAC file onto a pad (the pad gets an outline), double-click the pad (file chooser),
-  or use *load* in the *pad* section. Right-click: menu (load, clear, send to ep-133).
+  or use *load* in the *pad* section. Right-click: menu (load, clear, send to <model>).
 - Pad settings: gain, pan, pitch (semitones), one-shot / gate, output, **character** (off / 46.9k / 32k / 26.3k:
   resampling to the device's native rates of 46 875 / 32 000 / 26 250 Hz, 16 bit, simple interpolation).
 - Hitting a pad again chokes its previous sound (as on the device).
 - The session state stores file paths and all settings. A missing file does not break the session:
   the pad shows `missing: …` and the path stays saved.
 
-## Getting sounds from the device: sync from ep-133 (experimental)
+## Sync with the device: sync with <model> (experimental)
 
-The **sync from ep-133** switch (bottom bar, on by default): every ~2 s the plugin reads, over SysEx, the assignments of the
+One switch, **sync with <model>** (bottom bar, on by default), works in both directions. Device -> plugin: the every ~2 s the plugin reads, over SysEx, the assignments of the
 48 pads in the device's **active project** (about 0.3 s for all of them). When you assign a different sound to a pad on the
 device or change its settings, the mirror updates by itself:
 
 - the sample is downloaded from its slot (about 0.25 s per second of audio) into the cache
-  `%APPDATA%\TKSounds\PadMirror\DeviceSamples` (WAV with the pad's start / end trim; the file name holds the slot, checksum
-  and trim, so the same sound is never downloaded twice),
+  `%APPDATA%\TKSounds\PadMirror\DeviceSamples` (the whole sample; the file name holds the slot and checksum, so the same
+  sound is never downloaded twice); the pad's start / end trim sets the trim markers in the mirror,
 - gain (`sound.amplitude`, curve measured on 2.5.1), pitch, pan and one-shot / gate (`playmode` "key" = gate) go to the
   pad settings in the mirror; character = off (the sample is already in the device format),
 - a pad cleared on the device clears the mirror, but only if the mirror was playing a sound from the device; a file loaded
@@ -219,22 +235,33 @@ device or change its settings, the mirror updates by itself:
 - on the first read (when a session opens) pads that already come from the same slot keep the settings from the window,
 - switching project on the device = the whole mirror follows the new project.
 
-A local change in the window (knobs, file) does not go back to the device until you use *send to ep-133* (or auto send);
-the next change of that pad on the device overwrites the mirror. Next to the switch: the project and the number of pads
+Plugin -> device: a file loaded onto a pad (drag and drop, *load*, chop) is uploaded to the same pad (see below), a trim
+changed on the waveform is sent as the pad's start / end, and a pad cleared with *clear* becomes empty on the device
+(only the pad assignment is removed; the sound stays in the device library). Knobs (gain, pitch, pan) are not sent; the next
+change of that pad on the device overwrites the mirror. Next to the switch: the project and the number of pads
 with sound, or an error (e.g. no device, retried every 5 s). Turn sync off while you use the browser sample tool
 (the device handles one such session at a time). Not synced: envelope (attack / release), time stretch, loops, effects,
 mute groups.
 
 ## Sending samples to the device (experimental)
 
-**send to ep-133** in the *pad* section (or right-click a pad: *send to ep-133*, *send all loaded pads to ep-133*)
+**send to <model>** in the *pad* section (or right-click a pad: *send to <model>*, *send all loaded pads to <model>*)
 uploads the pad's file to the device and assigns it to **the same pad in the device's active project**, so the mirror
 and the device play the same sample.
 
-The **auto send** switch (bottom bar, on by default): every file loaded onto a pad in the window (drag and drop, *load*)
-goes to the device by itself. Not sent: pads restored when a session opens, samples downloaded from the device (sync),
-and files that failed to load. Several files at once go into a queue.
+With **sync with <model>** on, every file loaded onto a pad in the window (drag and drop, *load*, chop) goes to the device
+by itself. Not sent: pads restored when a session opens, samples downloaded from the device (sync), and files that failed
+to load. Several files at once go into a queue.
 
+**Trim and chop.** The waveform in the *pad* section has start / end markers (drag; double-click = whole sample); the mirror
+plays only that part and the device pad gets the same start / end. **chop** cuts the marked part into up to 12 slices (at the hits or
+into equal parts). The first slice stays on this pad, the others go to **free (empty) pads**: first in the same group, then
+in the next groups (7 8 9 / 4 5 6 / 1 2 3 / . 0 enter). Pads with a sample are never overwritten; if there are not enough
+free pads, the sample is cut into fewer slices so nothing is lost. The slices are saved as WAV files in
+`%APPDATA%\TKSounds\PadMirror\Chops`.
+
+- Samples go only to slots **700–899** (the first free one; a pad sent again reuses its slot if it still holds the same sample),
+  so the rest of the device library is never touched.
 - The file is converted to mono 46 875 Hz 16 bit (the device stores samples in this format anyway), max. 120 s.
 - Sample name on the device: max. 16 characters (OS 2.6 rejects longer ones with "invalid length"); `_` / `-` become spaces,
   and short all-caps pack prefixes (e.g. "TRKTRN_MMV_" from Splice) are dropped. If the name is still rejected,
@@ -289,5 +316,5 @@ commercial JUCE licence).
 - The device file-system protocol is based on MIT-licensed community projects:
   [kmorrill/ep-series-sysex](https://github.com/kmorrill/ep-series-sysex) and
   [ZacharySBrown/ep133-ppak](https://github.com/ZacharySBrown/ep133-ppak) (pad level curve from kmorrill's measurements).
-- This project is not affiliated with teenage engineering. EP-133 and K.O. II are trademarks of their owners; the names are
+- This project is not affiliated with teenage engineering. EP-133, K.O. II, EP-40, riddim, EP-1320 and medieval are trademarks of their owners; the names are
   used only to describe compatibility. The SysEx features are experimental and you use them at your own risk.

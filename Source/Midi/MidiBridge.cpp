@@ -102,7 +102,8 @@ namespace pm
     bool MidiBridge::looksLikeTargetDevice (const juce::String& deviceName)
     {
         const auto n = deviceName.toLowerCase().removeCharacters (" _-.");
-        return n.contains ("ep133") || n.contains ("ep1320") || n.contains ("koii");
+        return n.contains ("ep133") || n.contains ("ep1320") || n.contains ("ep40") || n.contains ("koii")
+                || n.contains ("riddim") || n.contains ("medieval");
     }
 
     juce::Array<juce::MidiDeviceInfo> MidiBridge::getDevices() const

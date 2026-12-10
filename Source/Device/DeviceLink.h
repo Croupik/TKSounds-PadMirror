@@ -27,6 +27,9 @@ namespace pm
             juce::File file;
             int preferredSlot = 0;      // slot z poprzedniego uploadu tego pada (nadpisany tylko, gdy ma tę samą nazwę)
             juce::String deviceName;    // nazwa portu urządzenia z mostu (może być pusta)
+            float trimStart = 0.0f, trimEnd = 1.0f;   // przycięcie pada (ułamek długości) -> sample.start / sample.end
+            bool trimOnly = false;      // tylko przycięcie pada (sampel już jest w slocie preferredSlot)
+            bool clearOnly = false;     // pad wyczyszczony w lustrze -> pad w urządzeniu bez dźwięku
         };
 
         struct Uploaded { int pad = 0; int slot = 0; };
@@ -39,6 +42,7 @@ namespace pm
             bool newSample = false;     // file = nowy sampel do załadowania
             juce::File file;
             float gainDb = 0.0f, pitch = 0.0f, pan = 0.0f;
+            float trimStart = 0.0f, trimEnd = 1.0f;
             bool gate = false;
         };
 
@@ -70,9 +74,15 @@ namespace pm
         /** Folder pamięci podręcznej sampli pobranych z urządzenia. */
         static juce::File getCacheFolder();
 
+        /** Model urządzenia -> bajt produktu SysEx (wątek wiadomości; działa od następnej ramki). */
+        void setSysexProduct (uint8_t product);
+
     private:
         void run() override;
         bool upload (const Job& job);
+        bool sendTrim (const Job& job);
+        bool sendClear (const Job& job);
+        juce::Result writePadTrim (int projectFileId, int pad, int slot, float trimStart, float trimEnd, size_t frames);
         void poll();
         bool ensureOpen (const juce::String& deviceName);
         void closeClient();

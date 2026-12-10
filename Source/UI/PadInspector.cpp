@@ -9,7 +9,7 @@ namespace pm::ui
         {
             l.setText (text, juce::dontSendNotification);
             l.setFont (mono (size));
-            l.setColour (juce::Label::textColourId, colours::inkSoft);
+            l.setColour (juce::Label::textColourId, buildTheme.inkSoft);
             l.setJustificationType (juce::Justification::centredLeft);
         }
     }
@@ -17,16 +17,25 @@ namespace pm::ui
     PadInspector::PadInspector (SampleLibrary& lib, DeviceLink& up) : library (lib), uploader (up)
     {
         title.setFont (mono (15.0f, true));
-        title.setColour (juce::Label::textColourId, colours::ink);
+        title.setColour (juce::Label::textColourId, buildTheme.ink);
         addAndMakeVisible (title);
 
         sampleName.setFont (mono (12.0f));
-        sampleName.setColour (juce::Label::textColourId, colours::ink);
+        sampleName.setColour (juce::Label::textColourId, buildTheme.ink);
         sampleName.setMinimumHorizontalScale (0.6f);
         addAndMakeVisible (sampleName);
 
         for (auto* b : { &loadButton, &clearButton })
             addAndMakeVisible (*b);
+
+        trim.onTrimEdited = [this] (int p) { if (onTrimEdited != nullptr) onTrimEdited (p); };
+
+        chopButton.setTooltip ("chop: cut this pad's sample (the trimmed part) into up to 12 slices. the first slice stays on this pad,\n"
+                               "the others go to free (empty) pads of this group, then the next groups (7 8 9 / 4 5 6 / 1 2 3 / . 0 enter).\n"
+                               "pads with a sample are never overwritten.");
+        chopButton.onClick = [this] { showChopMenu(); };
+        addAndMakeVisible (chopButton);
+        addAndMakeVisible (trim);
 
         loadButton.setTooltip (juce::String::fromUTF8 ("choose a wav / aiff file (or drop a file on a pad)"));
         loadButton.onClick = [this] { if (onLoadRequest) onLoadRequest (pad); };
@@ -76,7 +85,7 @@ namespace pm::ui
         output.onChange = [this] { library.settings (pad).output = output.getSelectedId() - 1; refresh(); };
 
         outHint.setFont (mono (11.0f));
-        outHint.setColour (juce::Label::textColourId, colours::orange);
+        outHint.setColour (juce::Label::textColourId, buildTheme.orange);
         addAndMakeVisible (outHint);
         addAndMakeVisible (output);
 
@@ -111,7 +120,7 @@ namespace pm::ui
     void PadInspector::setupSlider (juce::Slider& s, double min, double max, double step, bool bipolar)
     {
         s.setSliderStyle (juce::Slider::LinearHorizontal);
-        s.setColour (juce::Slider::textBoxTextColourId, colours::ink);
+        s.setColour (juce::Slider::textBoxTextColourId, buildTheme.ink);
         s.setColour (juce::Slider::textBoxBackgroundColourId, juce::Colours::transparentBlack);
         s.setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
         s.setTextBoxStyle (juce::Slider::TextBoxRight, false, 62, 20);
@@ -136,11 +145,13 @@ namespace pm::ui
     void PadInspector::setPad (int newPad)
     {
         pad = juce::jlimit (0, numPads - 1, newPad);
+        trim.setPad (pad);
         refresh();
     }
 
     void PadInspector::refresh()
     {
+        const auto& colours = themeOf (*this);
         const auto& s = library.settings (pad);
         const auto info = library.getPadInfo (pad);
 
@@ -160,7 +171,7 @@ namespace pm::ui
         sampleName.setText (text.toLowerCase(), juce::dontSendNotification);
         sampleName.setColour (juce::Label::textColourId,
                               info.state == SampleLibrary::PadState::missing || info.state == SampleLibrary::PadState::error
-                                  ? colours::orange : colours::ink);
+                                  ? colours.orange : colours.ink);
         sampleName.setTooltip (info.path);
         clearButton.setEnabled (info.state != SampleLibrary::PadState::empty);
         refreshUpload();
@@ -185,17 +196,23 @@ namespace pm::ui
 
     void PadInspector::refreshUpload()
     {
+        const auto& colours = themeOf (*this);
+        trim.refresh();
+
         const auto st = uploader.getStatus();
         const auto info = library.getPadInfo (pad);
         const bool hasFile = info.state == SampleLibrary::PadState::loaded;
         const bool thisPadBusy = st.busy && st.pad == pad;
 
         uploadButton.setEnabled (hasFile && ! thisPadBusy);
+        chopButton.setEnabled (hasFile);
 
         juce::String text;
         bool error = false;
         if (thisPadBusy && st.progress > 0.0f)
             text = juce::String::fromUTF8 ("sending ") + juce::String (juce::roundToInt (st.progress * 100.0f)) + " %";
+        else if (chopText.isNotEmpty() && juce::Time::getMillisecondCounter() - chopTime < 8000)
+            text = chopText;
         else if (st.lastPad == pad && st.text.isNotEmpty())
         {
             text = st.text;
@@ -208,14 +225,39 @@ namespace pm::ui
             text << "  (+" << st.queued << ")";
 
         uploadStatus.setText (text, juce::dontSendNotification);
-        uploadStatus.setColour (juce::Label::textColourId, error ? colours::orange : colours::inkSoft);
+        uploadStatus.setColour (juce::Label::textColourId, error ? colours.orange : colours.inkSoft);
         uploadStatus.setTooltip (text);
+    }
+
+    void PadInspector::showChopMenu()
+    {
+        juce::PopupMenu m;
+        m.addSectionHeader ("chop: 1st slice here, the rest on free pads");
+        juce::PopupMenu equal, hits;
+        for (int n : { 2, 3, 4, 6, 8, 12 })
+            equal.addItem (n, juce::String (n) + " equal slices");
+        for (int n : { 4, 6, 8, 12 })
+            hits.addItem (100 + n, "up to " + juce::String (n) + " slices");
+        m.addSubMenu ("at transients (hits)", hits);
+        m.addSubMenu ("equal slices", equal);
+
+        const int forPad = pad;
+        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (chopButton),
+                         [safe = juce::Component::SafePointer<PadInspector> (this), forPad] (int id)
+                         {
+                             if (safe == nullptr || id == 0 || safe->onChopRequest == nullptr)
+                                 return;
+                             safe->chopText = safe->onChopRequest (forPad, id > 100, id > 100 ? id - 100 : id);
+                             safe->chopTime = juce::Time::getMillisecondCounter();
+                             safe->refreshUpload();
+                         });
     }
 
     void PadInspector::paint (juce::Graphics& g)
     {
+        const auto& colours = themeOf (*this);
         // cienkie linie podziału jak nadruk na obudowie
-        g.setColour (colours::bodyDark);
+        g.setColour (colours.bodyDark);
         g.fillRect (0, 0, getWidth(), 1);
         g.fillRect (0, uploadButton.getY() - 8, getWidth(), 1);
     }
@@ -223,17 +265,19 @@ namespace pm::ui
     void PadInspector::resized()
     {
         auto r = getLocalBounds().reduced (0, 8);
-        title.setBounds (r.removeFromTop (22));
-        sampleName.setBounds (r.removeFromTop (20));
-        r.removeFromTop (4);
-
-        auto buttons = r.removeFromTop (24);
-        loadButton.setBounds (buttons.removeFromLeft (80));
-        buttons.removeFromLeft (6);
-        clearButton.setBounds (buttons.removeFromLeft (64));
+        auto top = r.removeFromTop (24);
+        clearButton.setBounds (top.removeFromRight (56));
+        top.removeFromRight (6);
+        loadButton.setBounds (top.removeFromRight (56));
+        title.setBounds (top);
+        auto nameRow = r.removeFromTop (22);
+        chopButton.setBounds (nameRow.removeFromRight (56).reduced (0, 1));
+        nameRow.removeFromRight (6);
+        sampleName.setBounds (nameRow);
+        trim.setBounds (r.removeFromTop (44));
         r.removeFromTop (6);
 
-        auto row = [&r] (juce::Label& label, int h = 26)
+        auto row = [&r] (juce::Label& label, int h = 22)
         {
             auto line = r.removeFromTop (h);
             label.setBounds (line.removeFromLeft (70));

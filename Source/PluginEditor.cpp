@@ -6,7 +6,7 @@ namespace
 {
     void styleSliderText (juce::Slider& s)
     {
-        s.setColour (juce::Slider::textBoxTextColourId, colours::ink);
+        s.setColour (juce::Slider::textBoxTextColourId, buildTheme.ink);
         s.setColour (juce::Slider::textBoxBackgroundColourId, juce::Colours::transparentBlack);
         s.setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
     }
@@ -17,7 +17,7 @@ namespace
     {
         l.setText (text, juce::dontSendNotification);
         l.setFont (mono (11.5f));
-        l.setColour (juce::Label::textColourId, colours::inkSoft);
+        l.setColour (juce::Label::textColourId, buildTheme.inkSoft);
         l.setJustificationType (j);
     }
 }
@@ -37,6 +37,17 @@ MirrorPanel::MirrorPanel (PadMirrorProcessor& p)
     addAndMakeVisible (inspector);
     addAndMakeVisible (devicePanel);
     devicePanel.midiInText = [this] { return processor.getMidiInText(); };
+
+    // model urządzenia: mapa nut i SysEx (EP-40 ma inny bajt produktu) + wygląd okna
+    const juce::String model = pm::modelName (processor.getDeviceModel());
+    for (int m = 0; m < pm::numDeviceModels; ++m)
+        modelBox.addItem (juce::String (pm::modelLongName (m)).toLowerCase(), m + 1);
+    modelBox.setTooltip ("device model: sysex for sample transfer and the look of the window.\n"
+                         "ep-1320 uses the ep-133 settings - compatibility not confirmed.");
+    addAndMakeVisible (modelBox);
+    modelAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (processor.apvts, deviceModel, modelBox);
+    syncToggle.setButtonText ("sync with " + model);
+    inspector.setDeviceModelName (model);
 
     // --- duże pokrętła: gain i pitch wybranego pada ------------------------------------------------
     for (auto* s : { &fxX, &fxY })
@@ -101,6 +112,8 @@ MirrorPanel::MirrorPanel (PadMirrorProcessor& p)
 
     inspector.onLoadRequest = [this] (int pad) { chooseFile (pad); };
     inspector.onUploadRequest = [this] (int pad) { processor.uploadPadToDevice (pad); inspector.refreshUpload(); };
+    inspector.onTrimEdited = [this] (int pad) { processor.trimEditedOnPad (pad); };
+    inspector.onChopRequest = [this] (int pad, bool hits, int count) { return processor.chopPad (pad, hits, count); };
     inspector.effectiveBus = [this] (int assigned)
     {
         const bool multi = processor.apvts.getRawParameterValue (pm::param::multiOut)->load() > 0.5f;
@@ -111,18 +124,18 @@ MirrorPanel::MirrorPanel (PadMirrorProcessor& p)
     clockToggle.setTooltip (juce::String::fromUTF8 ("midi clock 24 ppqn + start/stop following the DAW transport (port mode)"));
     monitorToggle.setTooltip (juce::String::fromUTF8 ("mutes the mirror - only device control remains"));
     multiOutToggle.setTooltip (juce::String::fromUTF8 ("off: all pads on main"));
-    syncToggle.setTooltip (juce::String::fromUTF8 ("experimental: every 2 s the plugin reads the pads of the device's active project (sysex).\n"
-                                                   "a sound assigned on the device appears in the mirror with its gain / pitch / pan / gate\n"
-                                                   "and start / end trim. turn off while using the browser sample tool."));
-    autoSendToggle.setTooltip (juce::String::fromUTF8 ("experimental: a file loaded onto a pad (drag and drop, load) is sent right away"
-                                                       " to the same pad on the device - no need to click send to ep-133."));
-    for (auto* t : { &clockToggle, &monitorToggle, &multiOutToggle, &syncToggle, &autoSendToggle })
+    syncToggle.setTooltip (juce::String::fromUTF8 ("experimental two-way sync with the device (sysex), both directions with one switch:\n"
+                                                   "- device -> plugin: every 2 s the pads of the active project appear in the mirror\n"
+                                                   "  (sound, gain / pitch / pan / gate, start / end trim)\n"
+                                                   "- plugin -> device: a file loaded onto a pad, a chop or a trim is sent to the same pad;\n"
+                                                   "  a cleared pad becomes empty on the device too (the sound stays in the device library).\n"
+                                                   "turn off while using the browser sample tool."));
+    for (auto* t : { &clockToggle, &monitorToggle, &multiOutToggle, &syncToggle })
         addAndMakeVisible (*t);
     printLabel (syncStatus, {});
     syncStatus.setMinimumHorizontalScale (0.7f);
     addAndMakeVisible (syncStatus);
     buttonAttachments.push_back (std::make_unique<ButtonAttachment> (apvts, deviceSync, syncToggle));
-    buttonAttachments.push_back (std::make_unique<ButtonAttachment> (apvts, autoSend, autoSendToggle));
 
     buttonAttachments.push_back (std::make_unique<ButtonAttachment> (apvts, clockOn, clockToggle));
     buttonAttachments.push_back (std::make_unique<ButtonAttachment> (apvts, monitorDevice, monitorToggle));
@@ -282,6 +295,7 @@ void MirrorPanel::updateDisplay()
 
 void MirrorPanel::timerCallback()
 {
+    const auto& colours = pm::ui::themeOf (*this);
     ++tick;
 
     for (int pad = 0; pad < pm::numPads; ++pad)
@@ -321,7 +335,7 @@ void MirrorPanel::timerCallback()
         inspector.refreshUpload();
         const auto st = processor.getUploader().getStatus();
         syncStatus.setText (syncToggle.getToggleState() ? st.syncText : juce::String(), juce::dontSendNotification);
-        syncStatus.setColour (juce::Label::textColourId, st.syncError ? colours::orange : colours::inkSoft);
+        syncStatus.setColour (juce::Label::textColourId, st.syncError ? colours.orange : colours.inkSoft);
         updateDisplay();
     }
 
@@ -375,8 +389,9 @@ void MirrorPanel::showPadMenu (int pad)
     const bool loaded = library.getPadInfo (pad).state == pm::SampleLibrary::PadState::loaded;
     m.addItem (2, "clear", library.getPadInfo (pad).state != pm::SampleLibrary::PadState::empty);
     m.addSeparator();
-    m.addItem (3, "send to ep-133 (exp.)", loaded);
-    m.addItem (4, "send all loaded pads to ep-133 (exp.)");
+    const juce::String model = pm::modelName (processor.getDeviceModel());
+    m.addItem (3, "send to " + model + " (exp.)", loaded);
+    m.addItem (4, "send all loaded pads to " + model + " (exp.)");
 
     m.showMenuAsync (juce::PopupMenu::Options(), [this, pad] (int result)
     {
@@ -394,26 +409,26 @@ void MirrorPanel::showPadMenu (int pad)
 
 void MirrorPanel::paint (juce::Graphics& g)
 {
-    using namespace colours;
-    g.fillAll (body);
+    const auto& colours = pm::ui::themeOf (*this);
+    g.fillAll (colours.body);
 
     // nagłówek: nazwa jak nadruk
-    g.setColour (ink);
+    g.setColour (colours.ink);
     g.setFont (mono (20.0f, true));
     g.drawText ("padmirror", 24, 10, 200, 26, juce::Justification::centredLeft);
-    g.setColour (inkSoft);
+    g.setColour (colours.inkSoft);
     g.setFont (mono (11.5f));
     g.drawText ("tksounds  /  midi control + sample mirror", 152, 12, 400, 24, juce::Justification::centredLeft);
 
     // linie podziału
-    g.setColour (bodyDark);
+    g.setColour (colours.bodyDark);
     g.fillRect (24, 46, baseWidth - 48, 1);
     g.fillRect (24, 522, baseWidth - 48, 1);
     g.fillRect (686, 56, 1, 456);
     g.fillRect (330, 56, 1, 456);
 
     // drobne nadruki sekcji
-    g.setColour (inkSoft);
+    g.setColour (colours.inkSoft);
     g.setFont (mono (11.0f));
     g.drawText ("pad gain / pitch", 24, 192, 200, 14, juce::Justification::centredLeft);
     g.drawText ("group", 24, 396, 100, 14, juce::Justification::centredLeft);
@@ -426,6 +441,7 @@ void MirrorPanel::resized()
 {
     scaleButton.setBounds (baseWidth - 24 - 64, 12, 64, 24);
     helpButton.setBounds (baseWidth - 24 - 64 - 34, 12, 26, 24);
+    modelBox.setBounds (baseWidth - 24 - 64 - 34 - 8 - 180, 12, 180, 24);
     help.setBounds (getLocalBounds().withTrimmedTop (44));
 
     display.setBounds (24, 58, 290, 124);
@@ -452,8 +468,7 @@ void MirrorPanel::resized()
     multiOutToggle.setBounds (124, 536, 110, 26);
     monitorToggle.setBounds (244, 536, 160, 26);
     syncToggle.setBounds (414, 536, 160, 26);
-    autoSendToggle.setBounds (580, 536, 110, 26);
-    syncStatus.setBounds (696, 536, 280, 26);
+    syncStatus.setBounds (580, 536, 396, 26);
 
     delayLabel.setBounds (24, 580, 100, 28);
     delay.setBounds (124, 580, 330, 28);
@@ -463,11 +478,10 @@ void MirrorPanel::resized()
 
 //==================================================================================================
 PadMirrorEditor::PadMirrorEditor (PadMirrorProcessor& p)
-    : AudioProcessorEditor (p), processor (p), panel (p)
+    : AudioProcessorEditor (p), processor (p)
 {
-    setLookAndFeel (&lookAndFeel);
-    addAndMakeVisible (panel);
-    panel.onScaleButton = [this] { cycleScale(); };
+    buildPanel();
+    startTimer (250);
 
     const double scale = juce::jlimit (0.75, 2.5, (double) processor.apvts.state.getProperty (uiScaleProp, 1.0));
 
@@ -480,7 +494,34 @@ PadMirrorEditor::PadMirrorEditor (PadMirrorProcessor& p)
 
 PadMirrorEditor::~PadMirrorEditor()
 {
+    panel.reset();
     setLookAndFeel (nullptr);
+}
+
+void PadMirrorEditor::buildPanel()
+{
+    builtModel = processor.getDeviceModel();
+
+    // kolejność: stary panel znika przed swoim LookAndFeel; nowy motyw obowiązuje w konstruktorach
+    panel.reset();
+    const auto theme = pm::ui::Theme::forModel (builtModel);
+    pm::ui::buildTheme = theme;
+    auto newLookAndFeel = std::make_unique<pm::ui::MirrorLookAndFeel> (theme);
+    setLookAndFeel (newLookAndFeel.get());
+    lookAndFeel = std::move (newLookAndFeel);
+
+    panel = std::make_unique<MirrorPanel> (processor);
+    panel->onScaleButton = [this] { cycleScale(); };
+    addAndMakeVisible (*panel);
+    if (getWidth() > 0)
+        resized();
+    repaint();
+}
+
+void PadMirrorEditor::timerCallback()
+{
+    if (processor.getDeviceModel() != builtModel)
+        buildPanel();
 }
 
 void PadMirrorEditor::cycleScale()
@@ -498,8 +539,10 @@ void PadMirrorEditor::cycleScale()
 void PadMirrorEditor::resized()
 {
     const float scale = (float) getWidth() / (float) MirrorPanel::baseWidth;
-    panel.setBounds (0, 0, MirrorPanel::baseWidth, MirrorPanel::baseHeight);
-    panel.setTransform (juce::AffineTransform::scale (scale));
-    panel.setScaleText (juce::String (juce::roundToInt (scale * 100.0f)) + "%");
+    if (panel == nullptr)
+        return;
+    panel->setBounds (0, 0, MirrorPanel::baseWidth, MirrorPanel::baseHeight);
+    panel->setTransform (juce::AffineTransform::scale (scale));
+    panel->setScaleText (juce::String (juce::roundToInt (scale * 100.0f)) + "%");
     processor.apvts.state.setProperty (uiScaleProp, scale, nullptr);
 }

@@ -23,6 +23,9 @@ namespace pm::ep
         void close();
         juce::String getDeviceName() const { return deviceName; }
 
+        /** Bajt produktu w ramkach SysEx (model urządzenia). */
+        void setProduct (uint8_t p) noexcept { product = p; }
+
         /** Nasłuchuje chwilę, czy urządzenie nie jest w pętli błędu (wtedy nic nie wysyłamy). */
         juce::Result preflight (int ms = 1200);
 
@@ -68,5 +71,6 @@ namespace pm::ep
         std::string debugText;
         juce::WaitableEvent responseEvent;
         int nextRequestId = 0x300;
+        std::atomic<uint8_t> product { productEp133 };
     };
 }

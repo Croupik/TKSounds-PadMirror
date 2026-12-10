@@ -17,6 +17,7 @@
 namespace pm::ep
 {
     constexpr uint8_t productEp133 = 0x33;
+    constexpr uint8_t productEp40  = 0x3c;    // EP-40 riddim (kmorrill/ep-series-sysex); EP-1320: jak EP-133 (niepotwierdzone)
     constexpr uint8_t cmdFile      = 0x05;
 
     constexpr int soundsNode       = 1000;      // /sounds, dzieci = sloty 1..999 (fid = numer slotu)
@@ -28,7 +29,7 @@ namespace pm::ep
     std::vector<uint8_t> unpack7 (const uint8_t* encoded, size_t size);
 
     /** Pełna ramka F0 ... F7 żądania FILE (id 12-bitowe). */
-    std::vector<uint8_t> buildFileRequest (int requestId, const std::vector<uint8_t>& rawPayload);
+    std::vector<uint8_t> buildFileRequest (int requestId, const std::vector<uint8_t>& rawPayload, uint8_t product = productEp133);
 
     enum class Match { none, response, debugFrame };
 

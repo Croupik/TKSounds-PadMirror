@@ -65,4 +65,8 @@ namespace pm
     /** Numery slotów dźwięków w urządzeniu (bank select / etap 2: upload). 0 = brak przypisania. */
     constexpr int minDeviceSlot = 1;
     constexpr int maxDeviceSlot = 999;
+
+    /** Sloty, do których plugin wgrywa sample (decyzja użytkownika 2026-12-10: reszta biblioteki urządzenia nietknięta). */
+    constexpr int firstUploadSlot = 700;
+    constexpr int lastUploadSlot = 899;
 }

@@ -1,6 +1,6 @@
 ﻿# Zrzut okna programu (np. Standalone PadMirror) do PNG - do podglądu wyglądu bez DAW-a.
 #   .\Tools\capture_window.ps1 -Exe "build\PadMirror_artefacts\Release\Standalone\TKSounds PadMirror.exe" -Out shot.png
-param([Parameter(Mandatory)][string]$Exe, [Parameter(Mandatory)][string]$Out, [int]$WaitMs = 3500, [int]$ClickX = -1, [int]$ClickY = -1)
+param([Parameter(Mandatory)][string]$Exe, [Parameter(Mandatory)][string]$Out, [int]$WaitMs = 3500, [int]$ClickX = -1, [int]$ClickY = -1, [string]$Keys = "")
 
 Add-Type -AssemblyName System.Drawing
 Add-Type @'
@@ -31,6 +31,7 @@ try {
         [WinCap]::SetCursorPos($r.Left + $ClickX, $r.Top + $ClickY) | Out-Null
         [WinCap]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); [WinCap]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
         Start-Sleep -Milliseconds 700
+        if ($Keys) { Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.SendKeys]::SendWait($Keys); Start-Sleep -Milliseconds 1500 }
     }
     $w = $r.Right - $r.Left; $hgt = $r.Bottom - $r.Top
     $bmp = New-Object System.Drawing.Bitmap $w, $hgt

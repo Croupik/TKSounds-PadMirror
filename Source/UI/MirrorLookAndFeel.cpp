@@ -2,15 +2,42 @@
 
 namespace pm::ui
 {
+    Theme Theme::forModel (int model)
+    {
+        auto c = [] (juce::uint32 argb) { return juce::Colour (argb); };
+        switch (model)
+        {
+            case 1:   // EP-40 riddim: kremowa obudowa, jasne klawisze, zielony wyświetlacz, pomarańcz
+                return { c (0xffe6e0cf), c (0xffcfc8b3), c (0xfff3efe4), c (0xfff8f5ed), c (0xff6b6656), c (0xff1e1c17),
+                         c (0xff1e1c17), c (0xff1e1c17), c (0xff6a6455), c (0xfffbfaf5), c (0xffe2532a),
+                         c (0xff1d5a42), c (0xff27694f), c (0xffe9f3dc) };
+            case 2:   // EP-1320 medieval: oliwkowo-piaskowa obudowa, ciemne bordowe pady, czerwień
+                return { c (0xffb8ac80), c (0xffa0946a), c (0xffcdc29a), c (0xff4a2b26), c (0xffc4a597), c (0xffeadccb),
+                         c (0xfff3e9d2), c (0xff221c13), c (0xff4c4331), c (0xfff6efdc), c (0xffc4321f),
+                         c (0xff17140f), c (0xff29231a), c (0xffff4a2a) };
+            default:  // EP-133 K.O. II: jasnoszara obudowa, ciemnoszare pady, pomarańcz
+                return { c (0xffd8d8d4), c (0xffc6c6c1), c (0xffe8e8e5), c (0xff3a3a3a), c (0xffa8a8a4), c (0xffe8e8e5),
+                         c (0xfffafaf8), c (0xff141414), c (0xff5c5c5a), c (0xfffafaf8), c (0xffff5a14),
+                         c (0xff161616), c (0xff262626), c (0xfff2f2ee) };
+        }
+    }
+
+    const Theme& themeOf (const juce::Component& comp)
+    {
+        if (auto* lf = dynamic_cast<const MirrorLookAndFeel*> (&comp.getLookAndFeel()))
+            return lf->theme;
+        return buildTheme;
+    }
+
     juce::Font mono (float height, bool bold)
     {
         return juce::Font (juce::FontOptions (juce::Font::getDefaultMonospacedFontName(), height,
                                               bold ? juce::Font::bold : juce::Font::plain));
     }
 
-    MirrorLookAndFeel::MirrorLookAndFeel()
+    MirrorLookAndFeel::MirrorLookAndFeel (const Theme& t) : theme (t)
     {
-        using namespace colours;
+        const auto& [body, bodyDark, bodyLight, pad, padText, padInk, padEdge, ink, inkSoft, white, orange, screen, screenOff, screenOn] = theme;
 
         setColour (juce::ResizableWindow::backgroundColourId, body);
         setColour (juce::Label::textColourId, ink);
@@ -49,7 +76,7 @@ namespace pm::ui
     void MirrorLookAndFeel::drawRotarySlider (juce::Graphics& g, int x, int y, int width, int height, float pos,
                                               float startAngle, float endAngle, juce::Slider& s)
     {
-        using namespace colours;
+        const auto& [body, bodyDark, bodyLight, pad, padText, padInk, padEdge, ink, inkSoft, white, orange, screen, screenOff, screenOn] = theme;
 
         const bool big = s.getProperties().contains ("fx");
         auto area = juce::Rectangle<float> ((float) x, (float) y, (float) width, (float) height).reduced (2.0f);
@@ -88,7 +115,7 @@ namespace pm::ui
 
         // wskaźnik
         const float in = bodyR * 0.25f, out = bodyR * 0.9f;
-        g.setColour (big ? white : ink);
+        g.setColour (big ? padInk : ink);
         g.drawLine (centre.x + in * std::sin (angle), centre.y - in * std::cos (angle),
                     centre.x + out * std::sin (angle), centre.y - out * std::cos (angle), big ? 3.0f : 2.0f);
     }
@@ -96,7 +123,7 @@ namespace pm::ui
     void MirrorLookAndFeel::drawLinearSlider (juce::Graphics& g, int x, int y, int width, int height, float sliderPos,
                                               float, float, juce::Slider::SliderStyle style, juce::Slider& s)
     {
-        using namespace colours;
+        const auto& [body, bodyDark, bodyLight, pad, padText, padInk, padEdge, ink, inkSoft, white, orange, screen, screenOff, screenOn] = theme;
 
         if (style != juce::Slider::LinearHorizontal)
         {
@@ -128,7 +155,7 @@ namespace pm::ui
     void MirrorLookAndFeel::drawButtonBackground (juce::Graphics& g, juce::Button& b, const juce::Colour&,
                                                   bool isMouseOver, bool isDown)
     {
-        using namespace colours;
+        const auto& [body, bodyDark, bodyLight, pad, padText, padInk, padEdge, ink, inkSoft, white, orange, screen, screenOff, screenOn] = theme;
         auto r = b.getLocalBounds().toFloat().reduced (0.5f);
         const bool on = b.getToggleState();
 
@@ -140,7 +167,7 @@ namespace pm::ui
 
     void MirrorLookAndFeel::drawButtonText (juce::Graphics& g, juce::TextButton& b, bool, bool)
     {
-        using namespace colours;
+        const auto& [body, bodyDark, bodyLight, pad, padText, padInk, padEdge, ink, inkSoft, white, orange, screen, screenOff, screenOn] = theme;
         g.setFont (getTextButtonFont (b, b.getHeight()));
         g.setColour (! b.isEnabled() ? inkSoft : (b.getToggleState() ? white : ink));
         g.drawFittedText (b.getButtonText(), b.getLocalBounds().reduced (3, 1), juce::Justification::centred, 1);
@@ -148,7 +175,7 @@ namespace pm::ui
 
     void MirrorLookAndFeel::drawToggleButton (juce::Graphics& g, juce::ToggleButton& b, bool isMouseOver, bool)
     {
-        using namespace colours;
+        const auto& [body, bodyDark, bodyLight, pad, padText, padInk, padEdge, ink, inkSoft, white, orange, screen, screenOff, screenOn] = theme;
         const float h = (float) b.getHeight();
         const float box = juce::jmin (12.0f, h - 4.0f);
         juce::Rectangle<float> r (2.0f, (h - box) * 0.5f, box, box);
@@ -166,7 +193,7 @@ namespace pm::ui
     void MirrorLookAndFeel::drawComboBox (juce::Graphics& g, int width, int height, bool,
                                           int, int, int, int, juce::ComboBox& box)
     {
-        using namespace colours;
+        const auto& [body, bodyDark, bodyLight, pad, padText, padInk, padEdge, ink, inkSoft, white, orange, screen, screenOff, screenOn] = theme;
         juce::Rectangle<float> r (0.5f, 0.5f, (float) width - 1.0f, (float) height - 1.0f);
         g.setColour (bodyLight);
         g.fillRoundedRectangle (r, 3.0f);
@@ -189,8 +216,8 @@ namespace pm::ui
 
     void MirrorLookAndFeel::drawPopupMenuBackground (juce::Graphics& g, int width, int height)
     {
-        g.fillAll (colours::bodyLight);
-        g.setColour (colours::ink);
+        g.fillAll (theme.bodyLight);
+        g.setColour (theme.ink);
         g.drawRect (0, 0, width, height, 1);
     }
 
@@ -199,7 +226,7 @@ namespace pm::ui
                                                const juce::String& text, const juce::String&, const juce::Drawable*,
                                                const juce::Colour*)
     {
-        using namespace colours;
+        const auto& [body, bodyDark, bodyLight, pad, padText, padInk, padEdge, ink, inkSoft, white, orange, screen, screenOff, screenOn] = theme;
 
         if (isSeparator)
         {
@@ -233,20 +260,20 @@ namespace pm::ui
 
     void MirrorLookAndFeel::fillTextEditorBackground (juce::Graphics& g, int w, int h, juce::TextEditor&)
     {
-        g.setColour (colours::bodyLight);
+        g.setColour (theme.bodyLight);
         g.fillRect (0, 0, w, h);
     }
 
     void MirrorLookAndFeel::drawTextEditorOutline (juce::Graphics& g, int w, int h, juce::TextEditor& e)
     {
-        g.setColour (e.hasKeyboardFocus (true) ? colours::orange : colours::ink);
+        g.setColour (e.hasKeyboardFocus (true) ? theme.orange : theme.ink);
         g.drawRect (0, 0, w, h, 1);
     }
 
     void MirrorLookAndFeel::drawTooltip (juce::Graphics& g, const juce::String& text, int width, int height)
     {
-        g.fillAll (colours::ink);
-        g.setColour (colours::white);
+        g.fillAll (theme.ink);
+        g.setColour (theme.white);
         g.setFont (mono (12.0f));
         g.drawFittedText (text, juce::Rectangle<int> (width, height).reduced (6, 4), juce::Justification::centredLeft, 8);
     }

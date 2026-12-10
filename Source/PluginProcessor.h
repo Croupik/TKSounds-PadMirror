@@ -4,6 +4,7 @@
 #include <array>
 #include "Parameters.h"
 #include "Core/PadMap.h"
+#include "Core/DeviceModel.h"
 #include "Core/OutputRouting.h"
 #include "Core/TransportSnapshot.h"
 #include "Midi/MidiBridge.h"
@@ -52,6 +53,12 @@ public:
 
     /** Wgrywa sampel pada do urządzenia (eksperymentalne) - wątek wiadomości. False = pad bez pliku. */
     bool uploadPadToDevice (int pad);
+    void trimEditedOnPad (int pad);
+
+    /** Chop: the pad's sample (its trimmed part) cut into slices on this and the following pads
+        (transients = cut at hits, otherwise equal parts). Returns a short result text for the window. */
+    juce::String chopPad (int pad, bool transients, int count);
+    static juce::File getChopFolder();
 
     /** Które busy wyjściowe host faktycznie włączył (dla UI). */
     pm::BusMask getEnabledBuses() const;
@@ -119,6 +126,12 @@ private:
     std::atomic<float>* pMultiOut = nullptr;
     std::atomic<float>* pSync = nullptr;
     std::atomic<float>* pAutoSend = nullptr;
+    std::atomic<float>* pModel = nullptr;
+
+public:
+    int getDeviceModel() const noexcept { return juce::jlimit (0, 2, juce::roundToInt (pModel->load())); }
+
+private:
 
     // auto send: ostatnio widziana ścieżka pliku każdego pada (wątek wiadomości)
     std::array<juce::String, pm::numPads> autoSendPaths;

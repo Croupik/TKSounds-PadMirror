@@ -83,9 +83,14 @@ namespace pm
         v->data = data;   // inkrementacja licznika referencji (bez alokacji)
         v->left = buffer.getReadPointer (0);
         v->right = buffer.getReadPointer (buffer.getNumChannels() > 1 ? 1 : 0);
-        v->length = buffer.getNumSamples();
+        // przycięcie: początek / koniec jako ułamek długości (ten sam dla każdej wersji charakteru)
+        const int total = buffer.getNumSamples();
+        const float t0 = juce::jlimit (0.0f, 1.0f, s.trimStart.load (std::memory_order_relaxed));
+        const float t1 = juce::jlimit (t0, 1.0f, s.trimEnd.load (std::memory_order_relaxed));
+        const int startSample = juce::jlimit (0, total - 2, (int) ((double) t0 * total));
+        v->length = juce::jlimit (startSample + 2, total, (int) std::ceil ((double) t1 * total));
         v->linear = characterMode != 0;
-        v->position = 0.0;
+        v->position = (double) startSample;
 
         const double semis = (double) s.pitch.load (std::memory_order_relaxed) + extraSemitones;
         v->increment = dataRate / sampleRate * std::pow (2.0, semis / 12.0);
