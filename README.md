@@ -35,8 +35,14 @@ logos or names of the device maker.
 
 ## Installing (Windows)
 
-Download the installer from [`Installer/Output`](Installer/Output) (`TKSounds_PadMirror_<version>_Setup.exe`) and run it.
-It installs the VST3 plugin to `C:\Program Files\Common Files\VST3`, and optionally the Standalone app and the FL Studio
+Download from **[Releases](https://github.com/Croupik/TKSounds-PadMirror/releases/latest)**:
+
+- `TKSounds_PadMirror_<version>_Setup.exe` (installer, also in [`Installer/Output`](Installer/Output)), or
+- `TKSounds_PadMirror_<version>_Windows_VST3.zip` (portable, no installer): copy `TKSounds PadMirror.vst3` to
+  `C:\Program Files\Common Files\VST3` (needs administrator permission) and rescan plugins in your DAW; the ZIP also has
+  the Standalone app and the FL Studio script (`INSTALL.txt`).
+
+The installer puts the VST3 plugin in `C:\Program Files\Common Files\VST3`, and optionally the Standalone app and the FL Studio
 controller script. The installer is not code-signed, so Windows SmartScreen may warn you: *More info › Run anyway*.
 Uninstall from *Settings › Apps*.
 
