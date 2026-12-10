@@ -287,8 +287,9 @@ jego ustawienia, lustro samo się aktualizuje:
 
 Plugin -> urządzenie: plik wczytany na pad (przeciągnięcie, *load*, chop) jest wgrywany na ten sam pad (niżej), przycięcie
 zmienione na przebiegu idzie jako start / end pada, a pad wyczyszczony przyciskiem *clear* staje się pusty w urządzeniu
-(odpinane jest tylko przypisanie, dźwięk zostaje w bibliotece urządzenia). Gałki (gain, pitch, pan) nie są wysyłane; następna
-zmiana tego pada na urządzeniu nadpisze lustro. Pod przełącznikiem: projekt i liczba padów z dźwiękiem albo błąd (np. brak urządzenia –
+(odpinane jest tylko przypisanie, dźwięk zostaje w bibliotece urządzenia). Gain, pitch i pan zmienione w oknie idą do tego samego pada
+urządzenia, gdy wartość ustoi się ok. 0,4 s (tylko pady ze slotem w urządzeniu i wczytanym samplem; nie w trakcie grania urządzenia ani DAW-a),
+a zmiany zrobione na urządzeniu (np. gałkami X / Y) wracają do pluginu przy następnym odczycie. Pod przełącznikiem: projekt i liczba padów z dźwiękiem albo błąd (np. brak urządzenia –
 ponowienie co 5 s). Przy pracy z narzędziem do sampli w przeglądarce wyłącz sync (urządzenie obsługuje jedną sesję naraz).
 Obwiednia (attack / release) i grupy dławienia są czytane do lustra (w przybliżeniu); nie synchronizujemy: time stretch, pętli, efektów.
 ## Wgrywanie sampli do urządzenia (eksperymentalne)
