@@ -214,8 +214,8 @@ Od firmware 2.5 urządzenie działa jako zgodny z klasą interfejs USB audio (st
 
 ## Sample w lustrze
 
-- Przeciągnij plik WAV / AIFF / FLAC na pad (pad podświetla się konturem) albo kliknij dwukrotnie pad
-  (wybór pliku), albo *load* w sekcji *pad*. Prawy klik: menu (load, clear, send to <model>).
+- Przeciągnij plik WAV / AIFF / FLAC na pad (pad podświetla się konturem)
+  albo użyj *load* w sekcji *pad* (wybór pliku). Prawy klik: menu (load, clear, send to <model>).
 - Ustawienia pada: gain, pan, pitch (półtony), one-shot / gate, wyjście, **character** (off / 46.9k / 32k / 26.3k –
   przeliczenie do natywnych częstotliwości urządzenia 46 875 / 32 000 / 26 250 Hz, 16 bit, prosta interpolacja).
 - Ponowne uderzenie pada ucisza jego poprzedni dźwięk (jak w urządzeniu).

@@ -308,4 +308,20 @@ namespace pm::ep
             }
         return 5.5f;
     }
+
+    int dbToAmplitude (float db) noexcept
+    {
+        // ta sama krzywa co amplitudeToDb, odwrotnie (rośnie monotonicznie do 200 = +5.5 dB)
+        static const double pts[][2] { { 0, -60 }, { 10, -41 }, { 21, -33 }, { 40, -22 }, { 60, -12 }, { 82, -4 },
+                                       { 100, 0 }, { 130, 4 }, { 160, 5 }, { 200, 5.5 } };
+        if (db <= -60.0f)
+            return 0;
+        for (size_t i = 1; i < sizeof (pts) / sizeof (pts[0]); ++i)
+            if (db <= pts[i][1])
+            {
+                const double t = ((double) db - pts[i - 1][1]) / (pts[i][1] - pts[i - 1][1]);
+                return (int) (pts[i - 1][0] + t * (pts[i][0] - pts[i - 1][0]) + 0.5);
+            }
+        return 200;
+    }
 }

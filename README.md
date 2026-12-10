@@ -217,8 +217,8 @@ Since firmware 2.5 the device works as a class-compliant USB audio interface (st
 
 ## Samples in the mirror
 
-- Drag a WAV / AIFF / FLAC file onto a pad (the pad gets an outline), double-click the pad (file chooser),
-  or use *load* in the *pad* section. Right-click: menu (load, clear, send to <model>).
+- Drag a WAV / AIFF / FLAC file onto a pad (the pad gets an outline)
+  or use *load* in the *pad* section (file chooser). Right-click: menu (load, clear, send to <model>).
 - Pad settings: gain, pan, pitch (semitones), one-shot / gate, output, **character** (off / 46.9k / 32k / 26.3k:
   resampling to the device's native rates of 46 875 / 32 000 / 26 250 Hz, 16 bit, simple interpolation).
 - Hitting a pad again chokes its previous sound (as on the device).
