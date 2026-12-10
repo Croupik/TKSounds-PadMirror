@@ -250,8 +250,9 @@ device or change its settings, the mirror updates by itself:
 
 Plugin -> device: a file loaded onto a pad (drag and drop, *load*, chop) is uploaded to the same pad (see below), a trim
 changed on the waveform is sent as the pad's start / end, and a pad cleared with *clear* becomes empty on the device
-(only the pad assignment is removed; the sound stays in the device library). Knobs (gain, pitch, pan) are not sent; the next
-change of that pad on the device overwrites the mirror. Next to the switch: the project and the number of pads
+(only the pad assignment is removed; the sound stays in the device library). Gain, pitch and pan changed in the window go to the same device pad
+once the value has been stable for ~0.4 s (only for pads with a device slot and a loaded sample; not while the device or the DAW plays),
+and changes made on the device (e.g. the X / Y knobs) come back to the plugin with the next read. Next to the switch: the project and the number of pads
 with sound, or an error (e.g. no device, retried every 5 s). Turn sync off while you use the browser sample tool
 (the device handles one such session at a time). Envelope (attack / release) and mute groups are read into the mirror (approximate); not synced: time stretch,
 loops, effects.
