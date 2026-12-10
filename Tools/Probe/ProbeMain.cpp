@@ -18,6 +18,7 @@
 #include "Device/EpFileClient.h"
 #include "Device/EpAudio.h"
 #include "Device/DeviceLink.h"
+#include "Device/EpPatternIO.h"
 #include <set>
 
 namespace
@@ -133,6 +134,193 @@ namespace
                     std::string json;
                     if (check (ep.getMetadata (sounds.front().fid, {}, json), "metadane slotu " + juce::String (sounds.front().fid)))
                         log ("    " + juce::String (json));
+                }
+            }
+            return 0;
+        }
+
+        if (mode == "ep-patterns")
+        {
+            // ep-patterns [folder]: patterny i sceny aktywnego projektu (+ zapis .mid do folderu)
+            int fid = 0;
+            if (! check (ep.activeProjectFid (fid), "aktywny projekt"))
+                return 1;
+            std::vector<uint8_t> tar;
+            if (! check (ep.readFile (fid, tar), "projekt"))
+                return 1;
+            pm::ep::ProjectView view;
+            pm::ep::parseProject (tar, (fid - 3000) / 1000 + 1, view);
+            log ("  P" + juce::String (view.number) + "  bpm " + juce::String (view.bpm, 2) + "  patternów " + juce::String ((int) view.patterns.size())
+                 + "  sceny " + (view.hasSong ? "tak" : "nie"));
+            for (auto& p : view.patterns)
+            {
+                juce::String first;
+                for (size_t i = 0; i < p.events.size(); ++i)
+                {
+                    const auto& e = p.events[i];
+                    first << " [t" << e.tick << " pad " << e.pad << " ty" << e.type << " n" << e.note << " v" << e.velocity << " d" << e.duration << "]";
+                }
+                log ("    " + pm::ep::describePattern (p) + first);
+            }
+            if (view.hasSong)
+            {
+                juce::String s;
+                for (int i = 0; i < 99; ++i)
+                {
+                    const auto& sc = view.song.scenes[(size_t) i];
+                    if (sc.patterns[0] || sc.patterns[1] || sc.patterns[2] || sc.patterns[3])
+                        s << " " << (i + 1) << "=" << sc.patterns[0] << "/" << sc.patterns[1] << "/" << sc.patterns[2] << "/" << sc.patterns[3]
+                          << " " << sc.numerator << ":" << sc.denominator;
+                }
+                juce::String order;
+                for (int n : view.song.order) order << " " << n;
+                log ("  sceny:" + s + "  kursor " + juce::String (view.song.cursor) + "  song:" + order);
+            }
+            std::vector<pm::ep::TarMember> members;
+            pm::ep::readTar (tar, members);
+            const auto again = pm::ep::writeTar (members);
+            for (auto& m : members)
+                if (m.name.rfind ("patterns/", 0) == 0 && m.type != '5')
+                {
+                    log ("  " + juce::String (m.name) + " " + juce::String ((int) m.data.size()) + " B:");
+                    for (size_t o = 0; o < m.data.size(); o += 32)
+                        log ("    " + juce::String::toHexString (m.data.data() + o, (int) std::min<size_t> (32, m.data.size() - o)));
+                }
+            juce::File::getCurrentWorkingDirectory().getChildFile ("patterns_dump.tar").replaceWithData (tar.data(), tar.size());
+            log (juce::String ("  TAR po złożeniu: ") + (again == tar ? "identyczny" : "RÓŻNY (" + juce::String ((int) again.size()) + " / " + juce::String ((int) tar.size()) + " B)"));
+            return 0;
+        }
+
+        if (mode == "ep-pattern-write")
+        {
+            // ep-pattern-write <projekt NN> <plik.mid>: EKSPERYMENT - nowe patterny z pliku MIDI w aktywnym projekcie
+            const int number = arg (2).getIntValue();
+            const juce::File mid (juce::File::getCurrentWorkingDirectory().getChildFile (arg (3)));
+            int fid = 0;
+            if (! check (ep.activeProjectFid (fid), "aktywny projekt"))
+                return 1;
+            if (number < 1 || (fid - 3000) / 1000 + 1 != number)
+            {
+                log ("  aktywny jest P" + juce::String ((fid - 3000) / 1000 + 1) + ", nie P" + juce::String (number) + " - nic nie zapisuję");
+                return 1;
+            }
+            std::vector<uint8_t> tar;
+            if (! check (ep.readFile (fid, tar), "projekt"))
+                return 1;
+            juce::File::getCurrentWorkingDirectory().getChildFile ("proj" + juce::String (number).paddedLeft ('0', 2) + "_before_pattern.tar")
+                .replaceWithData (tar.data(), tar.size());
+            std::vector<pm::ep::TarMember> members;
+            pm::ep::readTar (tar, members);
+            juce::String report;
+            const auto patterns = pm::ep::midiToPatterns (mid, members, report);
+            log ("  " + report);
+            if (patterns.empty() || ! pm::ep::putPatternsInTar (tar, patterns))
+            {
+                log ("  nic do zapisu / brak katalogu patterns");
+                return 1;
+            }
+            if (! check (ep.writeProject (fid, tar), "zapis projektu"))
+                return 1;
+            juce::Thread::sleep (500);
+            std::vector<uint8_t> back;
+            if (check (ep.readFile (fid, back), "odczyt po zapisie"))
+            {
+                pm::ep::ProjectView view;
+                pm::ep::parseProject (back, number, view);
+                for (auto& p : view.patterns)
+                    log ("    " + pm::ep::describePattern (p));
+            }
+            return 0;
+        }
+
+        if (mode == "ep-project")
+        {
+            // ep-project <n>: aktywny projekt urządzenia = Pn (jak przycisk w pluginie)
+            const int number = arg (2).getIntValue();
+            if (number < 1 || number > 9)
+                return 1;
+            check (ep.setMetadata (pm::ep::projectsNode, "{\"active\":" + std::to_string (pm::ep::projectFid (number)) + "}"), "ustaw P" + juce::String (number));
+            int fid = 0;
+            if (check (ep.activeProjectFid (fid), "aktywny projekt"))
+                log ("  teraz P" + juce::String ((fid - 3000) / 1000 + 1));
+            return 0;
+        }
+
+        if (mode == "ep-greet")
+        {
+            juce::String info;
+            if (check (ep.greet (info), "greet"))
+                log ("  " + info);
+            return 0;
+        }
+
+        if (mode == "ep-tempo-set")
+        {
+            // ep-tempo-set <projekt NN> <bpm>: EKSPERYMENT - zapis tempa w pliku projektu. Tylko aktywny projekt o numerze
+            // podanym jawnie; kopia TAR-u przed zmianą w bieżącym folderze (projNN_before.tar).
+            const int number = arg (2).getIntValue();
+            const float bpm = arg (3).getFloatValue();
+            int fid = 0;
+            if (! check (ep.activeProjectFid (fid), "aktywny projekt"))
+                return 1;
+            if (number < 1 || (fid - 3000) / 1000 + 1 != number)
+            {
+                log ("  aktywny jest P" + juce::String ((fid - 3000) / 1000 + 1) + ", nie P" + juce::String (number) + " - nic nie zapisuję");
+                return 1;
+            }
+            std::vector<uint8_t> tar;
+            if (! check (ep.readFile (fid, tar), "odczyt projektu " + juce::String ((int) tar.size()) + " B"))
+                return 1;
+            float before = 0.0f;
+            log ("  tempo przed: " + juce::String (pm::ep::projectBpmFromTar (tar, before) == 1 ? before : 0.0f, 2));
+            const auto backup = juce::File::getCurrentWorkingDirectory().getChildFile ("proj" + juce::String (number).paddedLeft ('0', 2) + "_before.tar");
+            backup.replaceWithData (tar.data(), tar.size());
+            log ("  kopia: " + backup.getFullPathName());
+            if (! pm::ep::setProjectBpmInTar (tar, bpm))
+            {
+                log ("  brak pliku settings - nic nie zapisuję");
+                return 1;
+            }
+            if (! check (ep.writeProject (fid, tar), "zapis projektu"))
+                return 1;
+            juce::Thread::sleep (500);
+            std::vector<uint8_t> back;
+            if (check (ep.readFile (fid, back), "odczyt po zapisie " + juce::String ((int) back.size()) + " B"))
+            {
+                float after = 0.0f;
+                log ("  tempo po: " + juce::String (pm::ep::projectBpmFromTar (back, after) == 1 ? after : 0.0f, 2)
+                     + (back == tar ? "  (plik identyczny z wysłanym)" : "  (plik RÓŻNI SIĘ od wysłanego)"));
+            }
+            return 0;
+        }
+
+        if (mode == "ep-tempo")
+        {
+            // ep-tempo [plik.tar]: tempo aktywnego projektu z pliku "settings" w TAR-ze projektu (+ zapis całego TAR-u)
+            int fid = 0;
+            if (! check (ep.activeProjectFid (fid), "aktywny projekt"))
+                return 1;
+            std::vector<uint8_t> tar;
+            float bpm = 0.0f;
+            const double t0 = juce::Time::getMillisecondCounterHiRes();
+            // zawsze do końca pliku: przerwany odczyt zawiesza urządzenie (err 8200)
+            if (! check (ep.readFile (fid, tar), "projekt"))
+                return 1;
+            const int found = pm::ep::projectBpmFromTar (tar, bpm);
+            log ("  " + juce::String ((int) tar.size()) + " B w " + juce::String ((juce::Time::getMillisecondCounterHiRes() - t0) * 0.001, 2)
+                 + " s, wynik " + juce::String (found) + (found == 1 ? ", bpm " + juce::String (bpm, 2) : juce::String()));
+            if (arg (2).isNotEmpty())
+            {
+                {
+                    juce::File::getCurrentWorkingDirectory().getChildFile (arg (2)).replaceWithData (tar.data(), tar.size());
+                    for (size_t pos = 0; pos + 512 <= tar.size();)
+                    {
+                        const char* h = (const char*) tar.data() + pos;
+                        if (h[0] == 0) break;
+                        const auto sz = (size_t) std::strtoull (std::string (h + 124, 12).c_str(), nullptr, 8);
+                        log ("    " + juce::String (juce::CharPointer_ASCII (h), 100) + "  " + juce::String ((int) sz) + " B @" + juce::String ((int) pos));
+                        pos += 512 + (sz + 511) / 512 * 512;
+                    }
                 }
             }
             return 0;
@@ -334,6 +522,29 @@ int main (int argc, char* argv[])
 {
     juce::ScopedJuceInitialiser_GUI init;
     const juce::String mode = argc > 1 ? juce::String (argv[1]) : "notes";
+
+    if (mode == "make-test-midi")
+    {
+        // make-test-midi <plik.mid>: 1 takt 4/4 - pad A "." (36) na 1 i 3, A "0" (37) na 2 i 4, A ENTER (38) ósemki
+        juce::MidiMessageSequence seq;
+        auto note = [&seq] (int tick, int n, int vel)
+        {
+            seq.addEvent (juce::MidiMessage::noteOn (1, n, (juce::uint8) vel), tick);
+            seq.addEvent (juce::MidiMessage::noteOff (1, n), tick + 24);
+        };
+        for (int q : { 0, 2 }) note (q * 96, 36, 110);
+        for (int q : { 1, 3 }) note (q * 96, 37, 100);
+        for (int e = 0; e < 8; ++e) note (e * 48, 38, 70);
+        seq.addEvent (juce::MidiMessage::endOfTrack(), 384);
+        seq.updateMatchedPairs();
+        juce::MidiFile mf;
+        mf.setTicksPerQuarterNote (96);
+        mf.addTrack (seq);
+        const juce::File out (juce::File::getCurrentWorkingDirectory().getChildFile (juce::String::fromUTF8 (argv[2])));
+        out.deleteFile();
+        juce::FileOutputStream os (out);
+        return mf.writeTo (os) ? 0 : 1;
+    }
 
     if (mode == "ep-pad")
     {

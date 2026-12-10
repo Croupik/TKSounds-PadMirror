@@ -1,4 +1,5 @@
 #include "PluginEditor.h"
+#include "UI/DeviceTools.h"
 
 using namespace pm::ui;
 
@@ -121,7 +122,7 @@ MirrorPanel::MirrorPanel (PadMirrorProcessor& p)
     };
 
     // --- pasek globalny --------------------------------------------------------------------------
-    clockToggle.setTooltip (juce::String::fromUTF8 ("midi clock 24 ppqn + start/stop following the DAW transport (port mode)"));
+    clockToggle.setTooltip (juce::String::fromUTF8 ("midi clock 24 ppqn + start/stop following the DAW transport (port mode). paused automatically while the device sends its own clock (device leads)"));
     monitorToggle.setTooltip (juce::String::fromUTF8 ("mutes the mirror - only device control remains"));
     multiOutToggle.setTooltip (juce::String::fromUTF8 ("off: all pads on main"));
     syncToggle.setTooltip (juce::String::fromUTF8 ("experimental two-way sync with the device (sysex), both directions with one switch:\n"
@@ -136,6 +137,9 @@ MirrorPanel::MirrorPanel (PadMirrorProcessor& p)
     syncStatus.setMinimumHorizontalScale (0.7f);
     addAndMakeVisible (syncStatus);
     buttonAttachments.push_back (std::make_unique<ButtonAttachment> (apvts, deviceSync, syncToggle));
+    syncTempoButton.setTooltip ("sends the daw tempo to the device and reads the device tempo back (needs sync; reads and writes the whole project file, so only on click)");
+    syncTempoButton.onClick = [this] { processor.syncTempoNow(); };
+    addAndMakeVisible (syncTempoButton);
 
     buttonAttachments.push_back (std::make_unique<ButtonAttachment> (apvts, clockOn, clockToggle));
     buttonAttachments.push_back (std::make_unique<ButtonAttachment> (apvts, monitorDevice, monitorToggle));
@@ -164,6 +168,19 @@ MirrorPanel::MirrorPanel (PadMirrorProcessor& p)
     helpButton.setTooltip ("help");
     helpButton.onClick = [this] { help.setVisible (! help.isVisible()); help.toFront (false); };
     addAndMakeVisible (helpButton);
+
+    toolsButton.setTooltip ("device projects, patterns -> midi, midi -> patterns, backup (sysex, needs sync)");
+    toolsButton.onClick = [this]
+    {
+        auto content = std::make_unique<pm::ui::DeviceTools> (processor);
+        content->setLookAndFeel (&getLookAndFeel());
+        if (auto* old = toolsBox.getComponent())
+            delete old;
+        auto& box = juce::CallOutBox::launchAsynchronously (std::move (content), toolsButton.getScreenBounds(), nullptr);
+        box.setLookAndFeel (&getLookAndFeel());
+        toolsBox = &box;
+    };
+    addAndMakeVisible (toolsButton);
     addChildComponent (help);
 
     // stan okna
@@ -183,6 +200,8 @@ MirrorPanel::MirrorPanel (PadMirrorProcessor& p)
 MirrorPanel::~MirrorPanel()
 {
     library.removeChangeListener (this);
+    if (auto* box = toolsBox.getComponent())    // okno narzędzi korzysta z procesora i wyglądu tego panelu
+        delete box;
 }
 
 void MirrorPanel::changeListenerCallback (juce::ChangeBroadcaster*)
@@ -273,9 +292,16 @@ void MirrorPanel::updateDisplay()
     lines.add (name);
 
     const bool clockOn = processor.apvts.getRawParameterValue (pm::param::clockOn)->load() > 0.5f;
-    lines.add ("bpm " + juce::String (processor.getHostBpm(), 1).paddedLeft (' ', 5)
-               + (processor.isHostPlaying() ? " > play" : " # stop")
-               + (clockOn && processor.getClock().isClockRunning() ? " clk" : ""));
+    // tempo aktywnego projektu w urządzeniu (SysEx, odczytywane przy włączonym sync): w tej samej linii co tempo DAW-a
+    const float epBpm = processor.getUploader().getProjectBpm();
+    if (epBpm > 0.0f)
+        lines.add ("bpm " + juce::String (processor.getHostBpm(), 1).paddedLeft (' ', 5)
+                   + " ep " + juce::String (epBpm, 1).paddedLeft (' ', 5)
+                   + (processor.isHostPlaying() ? " >" : " #"));
+    else
+        lines.add ("bpm " + juce::String (processor.getHostBpm(), 1).paddedLeft (' ', 5)
+                   + (processor.isHostPlaying() ? " > play" : " # stop")
+                   + (clockOn && processor.getClock().isClockRunning() ? " clk" : ""));
 
     const auto st = processor.getBridge().getStatus();
     juce::String dev;
@@ -283,7 +309,12 @@ void MirrorPanel::updateDisplay()
     else if (mode == pm::param::bridgeHost)    dev = "dev: via host";
     else switch (st.state)
     {
-        case pm::MidiBridge::State::connected: dev = "dev: connected"; break;
+        case pm::MidiBridge::State::connected:
+        {
+            const auto devInfo = processor.getUploader().getDeviceInfo().toLowerCase();   // np. "ep-133 os 2.6.1" (sync)
+            dev = devInfo.isNotEmpty() ? "dev: " + devInfo : juce::String ("dev: connected");
+            break;
+        }
         case pm::MidiBridge::State::busy:      dev = "~dev: port busy!"; break;
         case pm::MidiBridge::State::missing:   dev = "~dev: not found"; break;
         case pm::MidiBridge::State::off:       dev = "dev: -- mirror only"; break;
@@ -323,6 +354,13 @@ void MirrorPanel::timerCallback()
             if (g == lastDeviceGroup && g != grid.getGroup())
                 selectGroup (g);
             lastDeviceGroup = g;
+            // pad naciśnięty na urządzeniu = wybrany w oknie (inspektor), gdy DAW nie gra (wtedy grają patterny)
+            if (! processor.isHostPlaying() && pad != selectedPad)
+            {
+                if (g != grid.getGroup())
+                    selectGroup (g);
+                selectPad (pad);
+            }
         }
     }
 
@@ -335,6 +373,12 @@ void MirrorPanel::timerCallback()
         inspector.refreshUpload();
         const auto st = processor.getUploader().getStatus();
         syncStatus.setText (syncToggle.getToggleState() ? st.syncText : juce::String(), juce::dontSendNotification);
+        syncTempoButton.setEnabled (syncToggle.getToggleState());
+        // Urządzenie prowadzi (samo wysyła zegar): clock pluginu wyłączamy na stałe - przy włączonym urządzenie
+        // resetowało się przy zapisie nagrywanego patternu (test użytkownika 2026-12-10, mimo wstrzymanego zegara).
+        // (robi to procesor, zob. checkDeviceClock)
+        if (processor.doesDeviceLeadClock() && ! clockToggle.getToggleState() && ! syncToggle.getToggleState())
+            syncStatus.setText ("clock off: the device sends its own clock", juce::dontSendNotification);
         syncStatus.setColour (juce::Label::textColourId, st.syncError ? colours.orange : colours.inkSoft);
         updateDisplay();
     }
@@ -418,7 +462,7 @@ void MirrorPanel::paint (juce::Graphics& g)
     g.drawText ("padmirror", 24, 10, 200, 26, juce::Justification::centredLeft);
     g.setColour (colours.inkSoft);
     g.setFont (mono (11.5f));
-    g.drawText ("tksounds  /  midi control + sample mirror", 152, 12, 400, 24, juce::Justification::centredLeft);
+    g.drawText ("tksounds  /  midi control + sample mirror", 152, 12, 400 - 130, 24, juce::Justification::centredLeft);
 
     // linie podziału
     g.setColour (colours.bodyDark);
@@ -441,6 +485,7 @@ void MirrorPanel::resized()
 {
     scaleButton.setBounds (baseWidth - 24 - 64, 12, 64, 24);
     helpButton.setBounds (baseWidth - 24 - 64 - 34, 12, 26, 24);
+    toolsButton.setBounds (baseWidth - 24 - 64 - 34 - 8 - 180 - 8 - 110, 12, 110, 24);
     modelBox.setBounds (baseWidth - 24 - 64 - 34 - 8 - 180, 12, 180, 24);
     help.setBounds (getLocalBounds().withTrimmedTop (44));
 
@@ -468,7 +513,8 @@ void MirrorPanel::resized()
     multiOutToggle.setBounds (124, 536, 110, 26);
     monitorToggle.setBounds (244, 536, 160, 26);
     syncToggle.setBounds (414, 536, 160, 26);
-    syncStatus.setBounds (580, 536, 396, 26);
+    syncTempoButton.setBounds (580, 536, 96, 26);
+    syncStatus.setBounds (684, 536, 292, 26);
 
     delayLabel.setBounds (24, 580, 100, 28);
     delay.setBounds (124, 580, 330, 28);

@@ -46,6 +46,7 @@ namespace pm
             double position = 0.0, increment = 1.0;
             float gainL = 0.0f, gainR = 0.0f;
             float env = 1.0f, envStep = 0.0f;   // zanikanie (gate release / zdławienie)
+            float attackStep = 0.0f;            // narastanie (attack z urządzenia), 0 = bez
             bool releasing = false;
             float groupGain = 1.0f;
             int pad = -1, note = -1, group = 0, bus = 0;

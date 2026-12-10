@@ -1,5 +1,6 @@
 #include "EpSysex.h"
 #include <cstdlib>
+#include <cstring>
 
 namespace pm::ep
 {
@@ -53,12 +54,12 @@ namespace pm::ep
         return out;
     }
 
-    std::vector<uint8_t> buildFileRequest (int requestId, const std::vector<uint8_t>& rawPayload, uint8_t product)
+    std::vector<uint8_t> buildFileRequest (int requestId, const std::vector<uint8_t>& rawPayload, uint8_t product, uint8_t command)
     {
         requestId &= 0x0FFF;
         std::vector<uint8_t> f { 0xF0, 0x00, 0x20, 0x76, (uint8_t) (product & 0x7F), 0x40,
                                  (uint8_t) ((0x40 | 0x20 | ((requestId >> 7) & 0x1F)) & 0x7F),
-                                 (uint8_t) (requestId & 0x7F), cmdFile };
+                                 (uint8_t) (requestId & 0x7F), (uint8_t) (command & 0x7F) };
         const auto packed = pack7 (rawPayload.data(), rawPayload.size());
         f.insert (f.end(), packed.begin(), packed.end());
         f.push_back (0xF7);
@@ -66,7 +67,7 @@ namespace pm::ep
     }
 
     Match matchResponse (const uint8_t* d, size_t size, int requestId, int& status,
-                         std::vector<uint8_t>& payload, std::string& debugText)
+                         std::vector<uint8_t>& payload, std::string& debugText, uint8_t command)
     {
         if (size < 5 || d[0] != 0x00 || d[1] != 0x20 || d[2] != 0x76)
             return Match::none;
@@ -81,7 +82,7 @@ namespace pm::ep
             return Match::none;
 
         requestId &= 0x0FFF;
-        if (d[5] != (uint8_t) (0x20 | ((requestId >> 7) & 0x1F)) || d[6] != (uint8_t) (requestId & 0x7F) || d[7] != cmdFile)
+        if (d[5] != (uint8_t) (0x20 | ((requestId >> 7) & 0x1F)) || d[6] != (uint8_t) (requestId & 0x7F) || d[7] != command)
             return Match::none;
 
         status = d[8];
@@ -307,6 +308,77 @@ namespace pm::ep
                 return (float) (pts[i - 1][1] + t * (pts[i][1] - pts[i - 1][1]));
             }
         return 5.5f;
+    }
+
+    bool setProjectBpmInTar (std::vector<uint8_t>& tar, float bpm) noexcept
+    {
+        if (! (bpm >= 20.0f && bpm <= 400.0f))
+            return false;
+        size_t pos = 0;
+        while (pos + 512 <= tar.size() && tar[pos] != 0)
+        {
+            const uint8_t* h = tar.data() + pos;
+            std::string name;
+            for (int i = 0; i < 100 && h[i] != 0; ++i)
+                name += (char) h[i];
+            size_t size = 0;
+            for (int i = 124; i < 136; ++i)
+                if (h[i] >= '0' && h[i] <= '7')
+                    size = size * 8 + (size_t) (h[i] - '0');
+            const auto slash = name.find_last_of ('/');
+            const auto base = slash == std::string::npos ? name : name.substr (slash + 1);
+            if (base == "settings" && h[156] != '5')
+            {
+                if (size < 8 || pos + 512 + 8 > tar.size())
+                    return false;
+                std::memcpy (tar.data() + pos + 512 + 4, &bpm, sizeof (bpm));    // x86 / ARM: little-endian
+                return true;
+            }
+            pos += 512 + (size + 511) / 512 * 512;
+        }
+        return false;
+    }
+
+    int projectBpmFromTar (const std::vector<uint8_t>& tar, float& bpm) noexcept
+    {
+        size_t pos = 0;
+        while (pos + 512 <= tar.size())
+        {
+            const uint8_t* h = tar.data() + pos;
+            bool zero = true;
+            for (int i = 0; i < 512 && zero; ++i)
+                zero = h[i] == 0;
+            if (zero)
+                return -1;    // koniec archiwum
+
+            std::string name;
+            for (int i = 0; i < 100 && h[i] != 0; ++i)
+                name += (char) h[i];
+            size_t size = 0;
+            for (int i = 124; i < 136; ++i)
+                if (h[i] >= '0' && h[i] <= '7')
+                    size = size * 8 + (size_t) (h[i] - '0');
+
+            const auto slash = name.find_last_of ('/');
+            const auto base = slash == std::string::npos ? name : name.substr (slash + 1);
+            if (base == "settings" && h[156] != '5')
+            {
+                if (size < 8)
+                    return -1;
+                if (pos + 512 + 8 > tar.size())
+                    return 0;
+                const uint8_t* d = h + 512 + 4;
+                const uint32_t bits = (uint32_t) d[0] | ((uint32_t) d[1] << 8) | ((uint32_t) d[2] << 16) | ((uint32_t) d[3] << 24);
+                float v = 0.0f;
+                std::memcpy (&v, &bits, sizeof (v));
+                if (! (v >= 20.0f && v <= 400.0f))
+                    return -1;
+                bpm = v;
+                return 1;
+            }
+            pos += 512 + (size + 511) / 512 * 512;
+        }
+        return 0;
     }
 
     int dbToAmplitude (float db) noexcept

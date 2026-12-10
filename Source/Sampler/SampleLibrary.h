@@ -22,6 +22,9 @@ namespace pm
         std::atomic<int> deviceSlot { 0 };        // slot dźwięku w urządzeniu 1..999 (0 = brak)
         std::atomic<float> trimStart { 0.0f };    // przycięcie sampla: początek / koniec jako ułamek długości 0..1
         std::atomic<float> trimEnd { 1.0f };
+        std::atomic<int> attack { 0 };            // obwiednia jak w urządzeniu 0..255 (envelope.attack)
+        std::atomic<int> release { 255 };         // 0..255, 255 = bez zmiany (envelope.release)
+        std::atomic<int> choke { 0 };             // 1 = w grupie dławienia (sound.mutegroup): dławi inne takie pady grupy
     };
 
     /** Sample 48 padów: ładowanie w tle, bezpieczna wymiana między wątkami, zapis / odczyt stanu.

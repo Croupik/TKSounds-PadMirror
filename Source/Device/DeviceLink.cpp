@@ -22,6 +22,8 @@ namespace pm
 
         constexpr double pollIntervalMs = 2000.0;
         constexpr double retryIntervalMs = 5000.0;
+        constexpr juce::uint32 deviceQuietMs = 3000;   // po stopie (DAW / urządzenia) albo ostatniej nucie z urządzenia sync wraca po tym czasie
+        // Cały plik projektu (tempo, patterny) czytany tylko na żądanie: częsty odczyt dużego projektu zamraża urządzenie.
     }
 
     DeviceLink::DeviceLink() : juce::Thread ("PadMirror device link"), client (std::make_unique<EpFileClientHolder>())
@@ -164,11 +166,120 @@ namespace pm
             return false;
         }
         client->ready = true;
+
+        // model i wersja systemu (GREET) - raz na otwarcie
+        juce::String info;
+        if (ep.greet (info).wasOk())
+        {
+            juce::String product, os;
+            for (auto& kv : juce::StringArray::fromTokens (info, ";", {}))
+            {
+                if (kv.startsWith ("product:"))     product = kv.fromFirstOccurrenceOf (":", false, false);
+                if (kv.startsWith ("os_version:"))  os = kv.fromFirstOccurrenceOf (":", false, false);
+            }
+            const juce::ScopedLock sl (lock);
+            deviceInfo = (product + " os " + os).trim();
+        }
+        return true;
+    }
+
+    juce::String DeviceLink::getDeviceInfo() const
+    {
+        const juce::ScopedLock sl (lock);
+        return deviceInfo;
+    }
+
+    int DeviceLink::getProjectTar (std::vector<uint8_t>& out, int& projectNumber) const
+    {
+        const juce::ScopedLock sl (lock);
+        out = projectTar;
+        projectNumber = projectTarNumber;
+        return projectTarVersion;
+    }
+
+    void DeviceLink::storeProjectTar (int project, const std::vector<uint8_t>& tar)
+    {
+        const juce::ScopedLock sl (lock);
+        const int number = (project - 3000) / 1000 + 1;
+        if (tar != projectTar || number != projectTarNumber)
+        {
+            projectTar = tar;
+            projectTarNumber = number;
+            ++projectTarVersion;
+        }
+    }
+
+    void DeviceLink::runTask (const juce::String& label, Task task)
+    {
+        {
+            const juce::ScopedLock sl (lock);
+            tasks.push_back ({ label, std::move (task) });
+            status.syncText = label + "...";
+            status.syncError = false;
+        }
+        wake.signal();
+    }
+
+    bool DeviceLink::hasTasks() const
+    {
+        const juce::ScopedLock sl (lock);
+        return ! tasks.empty() || taskRunning;
+    }
+
+    bool DeviceLink::runNextTask()
+    {
+        std::pair<juce::String, Task> t;
+        juce::String deviceName;
+        {
+            const juce::ScopedLock sl (lock);
+            if (tasks.empty())
+                return false;
+            t = std::move (tasks.front());
+            tasks.pop_front();
+            deviceName = syncDeviceName;
+            taskRunning = true;
+        }
+
+        auto& ep = client->client;
+        int project = 0;
+        juce::String text;
+        bool error = false;
+        if (! ensureOpen (deviceName))
+        {
+            text = t.first + ": no device";
+            error = true;
+        }
+        else if (auto r = ep.activeProjectFid (project); r.failed())
+        {
+            text = t.first + ": " + r.getErrorMessage();
+            error = true;
+        }
+        else
+        {
+            TaskContext ctx { ep, project, [this] (const juce::String& s) { setSyncStatus (s, false); } };
+            r = t.second (ctx);
+            text = r.wasOk() ? (ctx.doneText.isNotEmpty() ? ctx.doneText : t.first + ": done") : t.first + ": " + r.getErrorMessage();
+            error = r.failed();
+            if (ctx.projectChanged)
+            {
+                lastProject = 0;
+                for (auto& j : lastJson) j.clear();
+                nextPollMs = 0.0;
+            }
+        }
+        if (error)
+            closeClient();
+        setSyncStatus (text, error);
+        {
+            const juce::ScopedLock sl (lock);
+            taskRunning = false;
+        }
         return true;
     }
 
     void DeviceLink::closeClient()
     {
+        projectBpm.store (0.0f, std::memory_order_relaxed);
         client->client.close();
         client->ready = false;
     }
@@ -180,10 +291,15 @@ namespace pm
         {
             Job job;
             bool have = false, sync = false;
+            // Urządzenie gra / nagrywa (play..stop, nuty z urządzenia, DAW gra): żadnych operacji na plikach -
+            // urządzenie zapisujące pattern w trakcie nagrywania potrafi się na nich zresetować.
+            const auto activity = lastDeviceActivityMs.load (std::memory_order_relaxed);
+            const bool devicePlaying = deviceTransportPlaying.load()
+                                       || (activity != 0 && juce::Time::getMillisecondCounter() - activity < deviceQuietMs);
             {
                 const juce::ScopedLock sl (lock);
                 sync = syncEnabled;
-                if (! jobs.empty())
+                if (! jobs.empty() && ! devicePlaying)
                 {
                     job = jobs.front();
                     jobs.pop_front();
@@ -210,10 +326,39 @@ namespace pm
                 continue;
             }
 
+            if (devicePlaying)    // uploady, zadania i tempo czekają w kolejce
+            {
+                if (sync && ! pausedForPlay)
+                    setSyncStatus (juce::String::fromUTF8 ("sync: paused while the device plays"), false);
+                pausedForPlay = true;
+                wake.wait (100);
+                continue;
+            }
+
+            if (sync && runNextTask())
+                continue;
+
+            float tempo = 0.0f;
             if (sync)
             {
-                if (juce::Time::getMillisecondCounterHiRes() >= nextPollMs)
+                const juce::ScopedLock sl (lock);
+                std::swap (tempo, pendingTempo);
+            }
+
+            if (sync && tempo > 0.0f)
+            {
+                if (! sendTempo (tempo))
+                    closeClient();
+                continue;
+            }
+
+            if (sync)
+            {
+                if (juce::Time::getMillisecondCounterHiRes() >= nextPollMs || pausedForPlay)
+                {
+                    pausedForPlay = false;
                     poll();
+                }
             }
             else if (client->ready)
             {
@@ -224,6 +369,80 @@ namespace pm
         }
 
         closeClient();
+    }
+
+    //==============================================================================================
+    void DeviceLink::requestTempo (float bpm)
+    {
+        if (! (bpm >= 20.0f && bpm <= 400.0f))
+            return;
+        {
+            const juce::ScopedLock sl (lock);
+            pendingTempo = bpm;
+        }
+        wake.signal();
+    }
+
+    bool DeviceLink::sendTempo (float bpm)
+    {
+        // Tempo DAW-a -> aktywny projekt w urządzeniu (EKSPERYMENT): plik projektu czytany w całości, tempo zmienione
+        // w pliku "settings", plik zapisany z powrotem jak "load project" w Sample Tool, potem odczyt kontrolny.
+        juce::String deviceName;
+        {
+            const juce::ScopedLock sl (lock);
+            deviceName = syncDeviceName;
+        }
+        if (! ensureOpen (deviceName))
+        {
+            setSyncStatus (juce::String::fromUTF8 ("tempo: no device"), true);
+            return false;
+        }
+
+        auto& ep = client->client;
+        int project = 0;
+        std::vector<uint8_t> tar;
+        auto r = ep.activeProjectFid (project);
+        if (r.wasOk())
+            r = ep.readFile (project, tar);
+        if (r.failed())
+        {
+            setSyncStatus ("tempo: " + r.getErrorMessage(), true);
+            return false;
+        }
+
+        float current = 0.0f;
+        const bool hasTempo = ep::projectBpmFromTar (tar, current) == 1;
+        projectBpm.store (hasTempo ? current : 0.0f, std::memory_order_relaxed);   // odczyt i tak już jest
+        storeProjectTar (project, tar);
+        if (hasTempo && std::abs (current - bpm) < 0.005f)
+        {
+            setSyncStatus ("tempo " + juce::String (bpm, 1) + " already on device", false);
+            return true;    // urządzenie ma już to tempo
+        }
+        if (! ep::setProjectBpmInTar (tar, bpm))
+        {
+            setSyncStatus (juce::String::fromUTF8 ("tempo: project has no tempo settings - not sent"), true);
+            return true;
+        }
+
+        setSyncStatus ("tempo " + juce::String (bpm, 1) + juce::String::fromUTF8 (" -> device..."), false);
+        r = ep.writeProject (project, tar);
+        std::vector<uint8_t> back;
+        if (r.wasOk())
+            r = ep.readFile (project, back);
+        if (r.failed())
+        {
+            setSyncStatus ("tempo: " + r.getErrorMessage(), true);
+            return false;
+        }
+
+        float now = 0.0f;
+        const bool ok = ep::projectBpmFromTar (back, now) == 1 && std::abs (now - bpm) < 0.005f;
+        storeProjectTar (project, back);
+        projectBpm.store (ok ? now : 0.0f, std::memory_order_relaxed);
+        setSyncStatus (ok ? "tempo " + juce::String (bpm, 1) + " sent to device"
+                          : juce::String::fromUTF8 ("tempo: device did not take it"), ! ok);
+        return true;
     }
 
     //==============================================================================================
@@ -355,7 +574,7 @@ namespace pm
         };
 
         if (! ensureOpen (deviceName))
-            return failed (juce::String::fromUTF8 ("sync: no device"));
+            return failed (juce::String::fromUTF8 ("sync: no device (or busy) - retrying"));
 
         int project = 0;
         auto r = ep.activeProjectFid (project);
@@ -372,8 +591,10 @@ namespace pm
         {
             {
                 const juce::ScopedLock sl (lock);
-                if (! jobs.empty() || syncRestart || ! syncEnabled)
-                    return;    // upload / zmiana ustawień ma pierwszeństwo - dokończymy w następnym przebiegu
+                if (! jobs.empty() || syncRestart || ! syncEnabled
+                    || deviceTransportPlaying.load()
+                    || juce::Time::getMillisecondCounter() - lastDeviceActivityMs.load (std::memory_order_relaxed) < deviceQuietMs)
+                    return;    // urządzenie gra (zob. noteDeviceActivity), upload / zmiana ustawień ma pierwszeństwo - dokończymy w następnym przebiegu
             }
 
             std::string json;
@@ -405,6 +626,10 @@ namespace pm
             pl.pitch = (float) ep::jsonDouble (json, "sound.pitch", 0.0);
             pl.pan = (float) juce::jlimit (-1.0, 1.0, ep::jsonDouble (json, "sound.pan", 0.0) / 16.0);
             pl.gate = ep::jsonString (json, "sound.playmode") == "key";
+            pl.attack = (int) juce::jlimit (0L, 255L, ep::jsonNumber (json, "envelope.attack", 0));
+            pl.release = (int) juce::jlimit (0L, 255L, ep::jsonNumber (json, "envelope.release", 255));
+            pl.choke = json.find ("\"sound.mutegroup\":true") != std::string::npos
+                       || ep::jsonNumber (json, "sound.mutegroup", 0) != 0;
 
             if (slot == 0)
             {
@@ -466,6 +691,19 @@ namespace pm
 
             const juce::ScopedLock sl (lock);
             pulled.push_back (pl);
+        }
+
+        // tempo projektu: plik "settings" w pliku projektu. Plik zawsze czytany do końca - przerwany odczyt
+        // zawiesza urządzenie przy następnym otwarciu (err 8200 do restartu, OS 2.6.1).
+        if (projectReadWanted.exchange (false))   // tylko na żądanie (przycisk sync tempo, okno narzędzi)
+        {
+            std::vector<uint8_t> tar;
+            float bpm = 0.0f;
+            r = ep.readFile (project, tar);
+            if (r.failed())
+                return failed ("sync: " + r.getErrorMessage());
+            projectBpm.store (ep::projectBpmFromTar (tar, bpm) == 1 ? bpm : 0.0f, std::memory_order_relaxed);
+            storeProjectTar (project, tar);
         }
 
         setSyncStatus ("sync: project " + juce::String ((project - 3000) / 1000 + 1) + ", "

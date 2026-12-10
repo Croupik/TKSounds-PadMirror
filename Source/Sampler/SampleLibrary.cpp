@@ -9,7 +9,8 @@ namespace pm
         const juce::Identifier padTag ("Pad"), indexAttr ("index"), pathAttr ("path"), gainAttr ("gainDb"),
                                panAttr ("pan"), pitchAttr ("pitch"), gateAttr ("gate"), outputAttr ("output"),
                                characterAttr ("character"), slotAttr ("deviceSlot"),
-                               trimStartAttr ("trimStart"), trimEndAttr ("trimEnd");
+                               trimStartAttr ("trimStart"), trimEndAttr ("trimEnd"), attackAttr ("attack"),
+                               releaseAttr ("release"), chokeAttr ("choke");
 
         constexpr double retireDelayMs = 3000.0;
     }
@@ -57,6 +58,9 @@ namespace pm
             s.deviceSlot = 0;
             s.trimStart = 0.0f;
             s.trimEnd = 1.0f;
+            s.attack = 0;
+            s.release = 255;
+            s.choke = 0;
         }
     }
 
@@ -74,6 +78,9 @@ namespace pm
         {
             slots[(size_t) pad].settings.trimStart = 0.0f;
             slots[(size_t) pad].settings.trimEnd = 1.0f;
+            slots[(size_t) pad].settings.attack = 0;     // obwiednia / dławienie z urządzenia - tylko dla sampli z urządzenia
+            slots[(size_t) pad].settings.release = 255;
+            slots[(size_t) pad].settings.choke = 0;
         }
 
         {
@@ -248,6 +255,9 @@ namespace pm
             p.setProperty (slotAttr, s.deviceSlot.load(), nullptr);
             p.setProperty (trimStartAttr, s.trimStart.load(), nullptr);
             p.setProperty (trimEndAttr, s.trimEnd.load(), nullptr);
+            p.setProperty (attackAttr, s.attack.load(), nullptr);
+            p.setProperty (releaseAttr, s.release.load(), nullptr);
+            p.setProperty (chokeAttr, s.choke.load(), nullptr);
             tree.appendChild (p, nullptr);
         }
 
@@ -279,6 +289,9 @@ namespace pm
             s.deviceSlot = juce::jlimit (0, maxDeviceSlot, (int) p.getProperty (slotAttr, 0));
             s.trimStart = juce::jlimit (0.0f, 1.0f, (float) p.getProperty (trimStartAttr, 0.0f));
             s.trimEnd = juce::jlimit (s.trimStart.load(), 1.0f, (float) p.getProperty (trimEndAttr, 1.0f));
+            s.attack = juce::jlimit (0, 255, (int) p.getProperty (attackAttr, 0));
+            s.release = juce::jlimit (0, 255, (int) p.getProperty (releaseAttr, 255));
+            s.choke = (int) p.getProperty (chokeAttr, 0) != 0 ? 1 : 0;
             paths[(size_t) pad] = p.getProperty (pathAttr).toString();
         }
 
