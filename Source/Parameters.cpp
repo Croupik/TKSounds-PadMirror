@@ -35,8 +35,10 @@ namespace pm::param
         }
 
         layout.add (std::make_unique<AudioParameterBool> (pid (multiOut), "multi-out", true));
-        layout.add (std::make_unique<AudioParameterBool> (pid (deviceSync), "sync from device", true));
+        layout.add (std::make_unique<AudioParameterBool> (pid (deviceSync), "sync with device", true));
         layout.add (std::make_unique<AudioParameterBool> (pid (autoSend), "auto send to device", true));
+        layout.add (std::make_unique<AudioParameterChoice> (pid (deviceModel), "device model",
+                                                            StringArray { "EP-133 K.O. II", "EP-40 riddim", "EP-1320 medieval" }, 0));
 
         return layout;
     }

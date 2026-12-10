@@ -7,21 +7,34 @@
 
 namespace pm::ui
 {
-    namespace colours
+    /** Kolory okna - zależne od wybranego modelu urządzenia (EP-133 / EP-40 / EP-1320). */
+    struct Theme
     {
-        const juce::Colour body      { 0xffd8d8d4 };   // obudowa
-        const juce::Colour bodyDark  { 0xffc6c6c1 };   // nadruk linii / rowki
-        const juce::Colour bodyLight { 0xffe8e8e5 };   // gałki, przyciski
-        const juce::Colour pad       { 0xff3a3a3a };
-        const juce::Colour padText   { 0xffa8a8a4 };
-        const juce::Colour ink       { 0xff141414 };   // czarny nadruk
-        const juce::Colour inkSoft   { 0xff5c5c5a };   // drobne etykiety
-        const juce::Colour white     { 0xfffafaf8 };
-        const juce::Colour orange    { 0xffff5a14 };
-        const juce::Colour screen    { 0xff161616 };   // wyświetlacz
-        const juce::Colour screenOff { 0xff262626 };   // wygaszone piksele
-        const juce::Colour screenOn  { 0xfff2f2ee };
-    }
+        juce::Colour body;        // obudowa
+        juce::Colour bodyDark;    // nadruk linii / rowki
+        juce::Colour bodyLight;   // gałki, przyciski
+        juce::Colour pad;         // korpus pada
+        juce::Colour padText;     // nadruk na padzie (etykieta, nuta)
+        juce::Colour padInk;      // nazwa sampla na padzie
+        juce::Colour padEdge;     // obwódka wybranego pada
+        juce::Colour ink;         // czarny nadruk
+        juce::Colour inkSoft;     // drobne etykiety
+        juce::Colour white;
+        juce::Colour orange;      // kolor akcji / stanu aktywnego (akcent modelu)
+        juce::Colour screen;      // wyświetlacz
+        juce::Colour screenOff;   // wygaszone piksele
+        juce::Colour screenOn;
+
+        static Theme forModel (int model);
+    };
+
+    /** Motyw okna, które jest właśnie budowane (konstruktory komponentów). Ustawia go edytor tuż przed
+        zbudowaniem panelu; przy rysowaniu komponenty biorą motyw ze swojego LookAndFeel (themeOf) -
+        kilka okien z różnymi modelami rysuje się poprawnie. */
+    inline Theme buildTheme = Theme::forModel (0);
+
+    /** Motyw komponentu (z jego MirrorLookAndFeel; poza oknem pluginu - colours). */
+    const Theme& themeOf (const juce::Component& c);
 
     /** Techniczny krój: monospace. */
     juce::Font mono (float height, bool bold = false);
@@ -29,7 +42,9 @@ namespace pm::ui
     class MirrorLookAndFeel : public juce::LookAndFeel_V4
     {
     public:
-        MirrorLookAndFeel();
+        explicit MirrorLookAndFeel (const Theme& theme);
+
+        const Theme theme;
 
         juce::Font getLabelFont (juce::Label&) override;
         juce::Font getComboBoxFont (juce::ComboBox&) override;

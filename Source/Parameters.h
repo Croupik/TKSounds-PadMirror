@@ -16,7 +16,8 @@ namespace pm::param
     inline constexpr auto mirrorLevel    = "mirrorLevel";
     inline constexpr auto multiOut       = "multiOut";       // false = wszystkie pady na main
     inline constexpr auto deviceSync     = "deviceSync";     // pady urządzenia (SysEx) -> lustro, eksperymentalne
-    inline constexpr auto autoSend       = "autoSend";       // nowy plik na padzie lustra -> od razu do urządzenia
+    inline constexpr auto deviceModel    = "deviceModel";    // 0 = EP-133, 1 = EP-40, 2 = EP-1320 (Core/DeviceModel.h)
+    inline constexpr auto autoSend       = "autoSend";       // nieużywany (od 2026-12-10 sync działa w obie strony); zostaje dla starych sesji / automatyki
 
     inline juce::String mute (int group)  { return "mute" + juce::String::charToString ((juce::juce_wchar) ('A' + group)); }
     inline juce::String solo (int group)  { return "solo" + juce::String::charToString ((juce::juce_wchar) ('A' + group)); }

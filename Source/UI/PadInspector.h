@@ -3,6 +3,7 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "Sampler/SampleLibrary.h"
 #include "Device/DeviceLink.h"
+#include "TrimView.h"
 
 namespace pm::ui
 {
@@ -21,10 +22,17 @@ namespace pm::ui
 
         std::function<void (int pad)> onLoadRequest;
 
+        /** Trim changed by the user (drag / double-click on the waveform). */
+        std::function<void (int pad)> onTrimEdited;
+
+        /** Chop menu choice: slices of the pad's sample onto this and the following pads. Returns a result text. */
+        std::function<juce::String (int pad, bool transients, int count)> onChopRequest;
+
         /** Wyjście, na które pad faktycznie trafi (fallback na main, gdy DAW wyłączył bus / multi-out off). */
         std::function<int (int assignedBus)> effectiveBus;
 
         void setPad (int pad);
+        void setDeviceModelName (const juce::String& name) { uploadButton.setButtonText ("send to " + name); }
         int getPad() const noexcept { return pad; }
 
         /** Odświeża kontrolki z ustawień (np. po wczytaniu stanu). */
@@ -50,5 +58,11 @@ namespace pm::ui
         juce::ComboBox output;
         std::array<juce::TextButton, 4> character;
         juce::TextButton uploadButton { "send to ep-133" };
+        TrimView trim { library };
+        juce::TextButton chopButton { "chop" };
+        juce::String chopText;
+        juce::uint32 chopTime = 0;
+
+        void showChopMenu();
     };
 }

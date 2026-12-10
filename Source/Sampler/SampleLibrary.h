@@ -19,7 +19,9 @@ namespace pm
         std::atomic<int> gate { 0 };              // 0 = one-shot, 1 = gate
         std::atomic<int> output { 0 };            // 0 = main, 1..16 = out 1..16
         std::atomic<int> character { 0 };         // DeviceCharacter
-        std::atomic<int> deviceSlot { 0 };        // etap 2: slot dźwięku w urządzeniu 1..999 (0 = brak)
+        std::atomic<int> deviceSlot { 0 };        // slot dźwięku w urządzeniu 1..999 (0 = brak)
+        std::atomic<float> trimStart { 0.0f };    // przycięcie sampla: początek / koniec jako ułamek długości 0..1
+        std::atomic<float> trimEnd { 1.0f };
     };
 
     /** Sample 48 padów: ładowanie w tle, bezpieczna wymiana między wątkami, zapis / odczyt stanu.
@@ -48,7 +50,7 @@ namespace pm
         ~SampleLibrary() override;
 
         // --- dowolny wątek poza audio -------------------------------------------------------------
-        void loadFile (int pad, const juce::File& file);
+        void loadFile (int pad, const juce::File& file, bool keepTrim = false);
         void clearPad (int pad);
         PadInfo getPadInfo (int pad) const;
         static bool isSupportedFile (const juce::String& path);

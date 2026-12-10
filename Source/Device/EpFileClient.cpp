@@ -115,7 +115,7 @@ namespace pm::ep
             responseEvent.reset();
         }
 
-        const auto frame = buildFileRequest (id, raw);
+        const auto frame = buildFileRequest (id, raw, product.load());
         output->sendMessageNow (juce::MidiMessage (frame.data(), (int) frame.size()));
 
         const bool signalled = responseEvent.wait (timeoutMs);

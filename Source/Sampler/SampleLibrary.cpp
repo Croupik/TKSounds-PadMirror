@@ -8,7 +8,8 @@ namespace pm
     {
         const juce::Identifier padTag ("Pad"), indexAttr ("index"), pathAttr ("path"), gainAttr ("gainDb"),
                                panAttr ("pan"), pitchAttr ("pitch"), gateAttr ("gate"), outputAttr ("output"),
-                               characterAttr ("character"), slotAttr ("deviceSlot");
+                               characterAttr ("character"), slotAttr ("deviceSlot"),
+                               trimStartAttr ("trimStart"), trimEndAttr ("trimEnd");
 
         constexpr double retireDelayMs = 3000.0;
     }
@@ -54,6 +55,8 @@ namespace pm
             s.output = defaultOutputForPad (pad);
             s.character = 0;
             s.deviceSlot = 0;
+            s.trimStart = 0.0f;
+            s.trimEnd = 1.0f;
         }
     }
 
@@ -62,10 +65,16 @@ namespace pm
         sendChangeMessage();   // asynchronicznie na wątku wiadomości
     }
 
-    void SampleLibrary::loadFile (int pad, const juce::File& file)
+    void SampleLibrary::loadFile (int pad, const juce::File& file, bool keepTrim)
     {
         if (! isValidPad (pad))
             return;
+
+        if (! keepTrim)    // nowy sampel = cały sampel
+        {
+            slots[(size_t) pad].settings.trimStart = 0.0f;
+            slots[(size_t) pad].settings.trimEnd = 1.0f;
+        }
 
         {
             const juce::ScopedLock sl (infoLock);
@@ -237,6 +246,8 @@ namespace pm
             p.setProperty (outputAttr, s.output.load(), nullptr);
             p.setProperty (characterAttr, s.character.load(), nullptr);
             p.setProperty (slotAttr, s.deviceSlot.load(), nullptr);
+            p.setProperty (trimStartAttr, s.trimStart.load(), nullptr);
+            p.setProperty (trimEndAttr, s.trimEnd.load(), nullptr);
             tree.appendChild (p, nullptr);
         }
 
@@ -266,6 +277,8 @@ namespace pm
             s.output = juce::jlimit (0, numAuxOutputs, (int) p.getProperty (outputAttr, defaultOutputForPad (pad)));
             s.character = juce::jlimit (0, numCharacterRates, (int) p.getProperty (characterAttr, 0));
             s.deviceSlot = juce::jlimit (0, maxDeviceSlot, (int) p.getProperty (slotAttr, 0));
+            s.trimStart = juce::jlimit (0.0f, 1.0f, (float) p.getProperty (trimStartAttr, 0.0f));
+            s.trimEnd = juce::jlimit (s.trimStart.load(), 1.0f, (float) p.getProperty (trimEndAttr, 1.0f));
             paths[(size_t) pad] = p.getProperty (pathAttr).toString();
         }
 
@@ -282,7 +295,7 @@ namespace pm
 
             if (juce::File (path).existsAsFile())
             {
-                loadFile (pad, juce::File (path));
+                loadFile (pad, juce::File (path), true);
             }
             else
             {

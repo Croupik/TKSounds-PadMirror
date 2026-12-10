@@ -2,7 +2,8 @@
 
 *[English](README.md) | Polski*
 
-Instrument VST3 (na macOS także AU) dla samplera Teenage Engineering EP-133 K.O. II. Robi dwie rzeczy naraz:
+Instrument VST3 (na macOS także AU) dla samplerów Teenage Engineering z serii EP: EP-133 K.O. II, EP-40 riddim
+i EP-1320 medieval (model wybierasz u góry okna; okno przyjmuje kolory tego modelu). Robi dwie rzeczy naraz:
 
 1. **Sterowanie** – nuty, CC, MIDI clock i start/stop idą z toru DAW-a do urządzenia; pady i pattern urządzenia
    grają z powrotem lustro (urządzenie z systemem 2.6+).
@@ -11,6 +12,18 @@ Instrument VST3 (na macOS także AU) dla samplera Teenage Engineering EP-133 K.O
 
 Plugin działa też bez podłączonego urządzenia (wtedy tylko lustro). Interfejs jest własnym projektem PadMirror,
 bez logo i nazw producenta urządzenia.
+
+## Obsługiwane urządzenia
+
+| Model | Pady / MIDI | Wymiana sampli i sync (SysEx) |
+|---|---|---|
+| EP-133 K.O. II | sprawdzone | sprawdzone (OS 2.5.1 / 2.6) |
+| EP-40 riddim | ta sama mapa nut co EP-133 (oficjalna instrukcja) | ten sam protokół plików z bajtem produktu `0x3c` (opis kmorrill/ep-series-sysex), **nie sprawdzone z PadMirror** |
+| EP-1320 medieval | ustawienia EP-133 | ustawienia EP-133 |
+
+> **Uwaga o EP-1320:** nie mam pewności, czy EP-1320 jest zgodny. Oficjalna instrukcja nie podaje mapy nut padów
+> ani SysEx, a opis protokołu od społeczności go nie obejmuje, więc PadMirror używa po prostu konfiguracji EP-133.
+> Daj znać, czy działa.
 
 ## Instalacja (Windows)
 
@@ -196,7 +209,7 @@ Od firmware 2.5 urządzenie działa jako zgodny z klasą interfejs USB audio (st
 ## Sample w lustrze
 
 - Przeciągnij plik WAV / AIFF / FLAC na pad (pad podświetla się konturem) albo kliknij dwukrotnie pad
-  (wybór pliku), albo *load* w sekcji *pad*. Prawy klik: menu (load, clear, send to ep-133).
+  (wybór pliku), albo *load* w sekcji *pad*. Prawy klik: menu (load, clear, send to <model>).
 - Ustawienia pada: gain, pan, pitch (półtony), one-shot / gate, wyjście, **character** (off / 46.9k / 32k / 26.3k –
   przeliczenie do natywnych częstotliwości urządzenia 46 875 / 32 000 / 26 250 Hz, 16 bit, prosta interpolacja).
 - Ponowne uderzenie pada ucisza jego poprzedni dźwięk (jak w urządzeniu).
@@ -225,15 +238,15 @@ Tools/FL/                  skrypt kontrolera FL Studio (play / record z urządze
 Wątek audio nie alokuje i nie blokuje: MIDI do portu idzie przez kolejkę bez blokad do wątku zegara, transport
 przez seqlock, sample są podmieniane atomowo i zwalniane na wątku wiadomości po czasie karencji.
 
-## Pobieranie dźwięków z urządzenia – sync from ep-133 (eksperymentalne)
+## Synchronizacja z urządzeniem – sync with <model> (eksperymentalne)
 
-Przełącznik **sync from ep-133** (dół okna, domyślnie włączony): co ~2 s plugin czyta przez SysEx przypisania 48 padów
+Jeden przełącznik **sync with <model>** (dół okna, domyślnie włączony) działa w obie strony. Urządzenie -> plugin: co ~2 s plugin czyta przez SysEx przypisania 48 padów
 **aktywnego projektu** urządzenia (ok. 0,3 s na wszystkie). Gdy na urządzeniu przypiszesz padowi inny dźwięk albo zmienisz
 jego ustawienia, lustro samo się aktualizuje:
 
 - sampel ze slotu jest pobierany (ok. 0,25 s na sekundę dźwięku) do pamięci podręcznej
-  `%APPDATA%\TKSounds\PadMirror\DeviceSamples` (WAV z przycięciem start / end z pada; w nazwie slot, suma kontrolna
-  i przycięcie, więc ten sam dźwięk nie jest pobierany drugi raz),
+  `%APPDATA%\TKSounds\PadMirror\DeviceSamples` (cały sampel; w nazwie slot i suma kontrolna, więc ten sam dźwięk
+  nie jest pobierany drugi raz); przycięcie start / end z pada ustawia znaczniki w lustrze,
 - gain (`sound.amplitude`, krzywa zmierzona na 2.5.1), pitch, pan i one-shot / gate (`playmode` „key” = gate) przechodzą
   do ustawień pada w lustrze; character = off (sampel jest już w formacie urządzenia),
 - pad wyczyszczony na urządzeniu czyści lustro – tylko jeśli lustro grało dźwięk z urządzenia; plik wczytany lokalnie
@@ -241,20 +254,30 @@ jego ustawienia, lustro samo się aktualizuje:
 - przy pierwszym odczycie (otwarcie sesji) pady, które w lustrze już pochodzą z tego samego slotu, zostają z ustawieniami z okna,
 - zmiana projektu na urządzeniu = całe lustro według nowego projektu.
 
-Lokalna zmiana w oknie (gałki, plik) nie wraca do urządzenia, dopóki nie użyjesz *send to ep-133*; następna zmiana tego pada
-na urządzeniu nadpisze lustro. Pod przełącznikiem: projekt i liczba padów z dźwiękiem albo błąd (np. brak urządzenia –
+Plugin -> urządzenie: plik wczytany na pad (przeciągnięcie, *load*, chop) jest wgrywany na ten sam pad (niżej), przycięcie
+zmienione na przebiegu idzie jako start / end pada, a pad wyczyszczony przyciskiem *clear* staje się pusty w urządzeniu
+(odpinane jest tylko przypisanie, dźwięk zostaje w bibliotece urządzenia). Gałki (gain, pitch, pan) nie są wysyłane; następna
+zmiana tego pada na urządzeniu nadpisze lustro. Pod przełącznikiem: projekt i liczba padów z dźwiękiem albo błąd (np. brak urządzenia –
 ponowienie co 5 s). Przy pracy z narzędziem do sampli w przeglądarce wyłącz sync (urządzenie obsługuje jedną sesję naraz).
 Nie synchronizujemy: obwiedni (attack / release), time stretch, pętli, efektów, mute grup.
 ## Wgrywanie sampli do urządzenia (eksperymentalne)
 
-**send to ep-133** w sekcji *pad* (albo prawy klik na padzie: *send to ep-133*, *send all loaded pads to ep-133*)
+**send to <model>** w sekcji *pad* (albo prawy klik na padzie: *send to <model>*, *send all loaded pads to <model>*)
 wgrywa plik pada do urządzenia i przypisuje go do **tego samego pada w aktywnym projekcie** urządzenia – lustro
 i urządzenie grają wtedy ten sam sampel.
 
-Przełącznik **auto send** (dół okna, domyślnie włączony): każdy plik wczytany na pad w oknie (przeciągnięcie, *load*)
-idzie do urządzenia sam, bez klikania. Nie są wysyłane: pady przywrócone przy otwarciu sesji, sample pobrane z urządzenia
-(sync) ani pliki, których nie udało się wczytać. Kilka plików naraz trafia do kolejki.
+Przy włączonym **sync with <model>** każdy plik wczytany na pad w oknie (przeciągnięcie, *load*, chop) idzie do urządzenia sam,
+bez klikania. Nie są wysyłane: pady przywrócone przy otwarciu sesji, sample pobrane z urządzenia (sync) ani pliki, których
+nie udało się wczytać. Kilka plików naraz trafia do kolejki.
 
+**Przycinanie i chop.** Przebieg w sekcji *pad* ma znaczniki start / end (przeciąganie; podwójny klik = cały sampel); lustro gra
+tylko ten fragment, a pad w urządzeniu dostaje ten sam start / end. **chop** tnie zaznaczony fragment na najwyżej 12 kawałków (na uderzeniach
+albo równo). Pierwszy kawałek zostaje na tym padzie, pozostałe trafiają na **wolne (puste) pady**: najpierw w tej samej grupie,
+potem w kolejnych (7 8 9 / 4 5 6 / 1 2 3 / . 0 enter). Pady z samplem nigdy nie są nadpisywane; gdy wolnych padów jest za mało,
+sampel jest cięty na mniej kawałków, więc nic nie ginie. Kawałki są zapisywane jako WAV w `%APPDATA%\TKSounds\PadMirror\Chops`.
+
+- Sample trafiają tylko do slotów **700–899** (pierwszy wolny; pad wysłany ponownie używa swojego slotu, jeśli wciąż jest w nim
+  ten sam sampel), więc reszta biblioteki urządzenia jest nietknięta.
 - Plik jest zamieniany na mono 46 875 Hz 16 bit (urządzenie i tak przechowuje sample w tym formacie), maks. 120 s.
 - Nazwa sampla w urządzeniu: maks. 16 znaków (OS 2.6 odrzuca dłuższe komunikatem „invalid length”); `_` / `-` = spacja,
   krótkie prefiksy paczek wielkimi literami (np. „TRKTRN_MMV_” ze Splice) są pomijane. Gdy nazwa mimo to zostanie odrzucona,

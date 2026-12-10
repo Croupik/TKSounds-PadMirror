@@ -52,23 +52,25 @@ namespace pm::ui
 
     void PadComponent::paint (juce::Graphics& g)
     {
-        using namespace colours;
+        const auto& colours = themeOf (*this);
         auto r = getLocalBounds().toFloat().reduced (1.0f);
         const float corner = r.getWidth() * 0.06f;
 
         // korpus: ciemnoszary, przy nucie przechodzi w pomarańcz (bez gradientu - jeden płaski kolor)
-        g.setColour (colours::pad.interpolatedWith (orange, juce::jlimit (0.0f, 1.0f, pressed ? 1.0f : flash)));
+        g.setColour (colours.pad.interpolatedWith (colours.orange, juce::jlimit (0.0f, 1.0f, pressed ? 1.0f : flash)));
         g.fillRoundedRectangle (r, corner);
+        g.setColour (colours.bodyDark);
+        g.drawRoundedRectangle (r, corner, 1.0f);
 
         if (selected)
         {
-            g.setColour (white);
+            g.setColour (colours.padEdge);
             g.drawRoundedRectangle (r.reduced (1.5f), corner, 2.0f);
         }
 
         if (dragOver)
         {
-            g.setColour (orange);
+            g.setColour (colours.orange);
             g.drawRoundedRectangle (r.reduced (2.5f), corner, 3.5f);
         }
 
@@ -77,7 +79,7 @@ namespace pm::ui
         auto inner = r.reduced (unit * 8.0f);
 
         // etykieta pada: duża, jak nadruk na klawiszu
-        g.setColour (lit ? white : padText);
+        g.setColour (lit ? colours.white : colours.padText);
         g.setFont (mono (unit * (indexInGroup (pad) == 2 ? 13.0f : 20.0f), true));
         g.drawText (padLabel (indexInGroup (pad)), inner.removeFromBottom (unit * 22.0f), juce::Justification::bottomLeft, false);
 
@@ -98,15 +100,15 @@ namespace pm::ui
             case Content::error:   text = juce::String::fromUTF8 ("error: ") + name.toLowerCase(); break;
         }
 
-        g.setColour (content == Content::missing || content == Content::error ? (lit ? white : orange)
-                                                                               : (lit ? white : bodyLight));
+        g.setColour (content == Content::missing || content == Content::error ? (lit ? colours.white : colours.orange)
+                                                                               : (lit ? colours.white : colours.padInk));
         g.setFont (mono (unit * 10.5f));
         g.drawFittedText (text, top.toNearestInt(), juce::Justification::topLeft, 2, 0.8f);
 
         // wyjście - drobny nadruk
         const juce::String tags = bus == 0 ? "main" : "out " + juce::String (bus);
 
-        g.setColour (lit ? white : padText);
+        g.setColour (lit ? colours.white : colours.padText);
         g.setFont (mono (unit * 9.0f));
         g.drawText (tags, inner.removeFromTop (unit * 14.0f), juce::Justification::topLeft, false);
     }

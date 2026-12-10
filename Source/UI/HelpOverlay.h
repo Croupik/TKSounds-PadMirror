@@ -15,10 +15,11 @@ namespace pm::ui
 
         void paint (juce::Graphics& g) override
         {
-            g.fillAll (colours::body.withAlpha (0.97f));
+            const auto& colours = themeOf (*this);
+            g.fillAll (colours.body.withAlpha (0.97f));
             auto r = getLocalBounds().reduced (36, 18);
 
-            g.setColour (colours::ink);
+            g.setColour (colours.ink);
             g.setFont (mono (17.0f, true));
             g.drawText (juce::String::fromUTF8 ("how it works"), r.removeFromTop (28), juce::Justification::centredLeft);
             r.removeFromTop (8);
@@ -32,11 +33,11 @@ namespace pm::ui
                 { "device -> plugin",
                   "the device pads and recorded pattern (os 2.6+) play the mirror: the pad flashes, the window jumps to\n"
                   "the group being played. the in: line in the device panel shows what comes from the device." },
-                { "mirror (samples) and send to ep-133",
+                { "mirror (samples) and send to the device",
                   "drop a file on a pad - the mirror plays it in the daw on separate outputs (a -> out 1 ... d -> out 4).\n"
-                  "send to ep-133 (experimental): the same file goes to a free slot and the same pad on the device.\n"
-                  "sync from ep-133: a sound set on a device pad shows up in the mirror by itself (every 2 s).\n"
-                  "auto send: a file loaded onto a pad is sent to the device by itself." },
+                  "send to device (experimental): the same file goes to a free slot and the same pad on the device.\n"
+                  "sync with device (both ways): a sound set on a device pad shows up in the mirror (every 2 s), a file,\n"
+                  "chop or trim on a pad goes to the device, a cleared pad becomes empty on the device too." },
                 { "gain / pitch",
                   "big knobs: gain and pitch of the selected pad in the mirror (same as the sliders on the right). double-click = 0.\n"
                   "the device knobs send no midi - set the device pad the same way if it should sound identical." },
@@ -52,17 +53,17 @@ namespace pm::ui
 
             for (auto& it : items)
             {
-                g.setColour (colours::orange);
+                g.setColour (colours.orange);
                 g.setFont (mono (12.5f, true));
                 g.drawText (juce::String::fromUTF8 (it.title), r.removeFromTop (18), juce::Justification::centredLeft);
-                g.setColour (colours::ink);
+                g.setColour (colours.ink);
                 g.setFont (mono (11.5f));
                 g.drawMultiLineText (juce::String::fromUTF8 (it.text), r.getX(), r.getY() + 12, r.getWidth());
                 const int lines = juce::StringArray::fromLines (juce::String::fromUTF8 (it.text)).size();
                 r.removeFromTop (16 + 14 * lines);
             }
 
-            g.setColour (colours::inkSoft);
+            g.setColour (colours.inkSoft);
             g.setFont (mono (11.0f));
             g.drawText (juce::String::fromUTF8 ("click to close"), getLocalBounds().reduced (36, 14).removeFromBottom (16),
                         juce::Justification::centredRight);

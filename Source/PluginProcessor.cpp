@@ -1,5 +1,6 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
+#include "Sampler/SampleChopper.h"
 #include "Core/ClockMath.h"
 #include "Midi/PreciseTime.h"
 
@@ -32,6 +33,7 @@ PadMirrorProcessor::PadMirrorProcessor()
     pMultiOut      = apvts.getRawParameterValue (multiOut);
     pSync          = apvts.getRawParameterValue (deviceSync);
     pAutoSend      = apvts.getRawParameterValue (autoSend);
+    pModel         = apvts.getRawParameterValue (deviceModel);
 
     for (int g = 0; g < pm::numGroups; ++g)
     {
@@ -151,6 +153,7 @@ void PadMirrorProcessor::timerCallback()
             mirrorSlots[(size_t) pad] = library.getPadInfo (pad).state == pm::SampleLibrary::PadState::empty
                                             ? 0 : library.settings (pad).deviceSlot.load();
         // (pierwsza sekunda: host mógł jeszcze nie wczytać stanu sesji)
+        uploader.setSysexProduct (pm::modelSysexProduct (getDeviceModel()));
         uploader.setSyncEnabled (pSync->load() > 0.5f && timerTicks > 40, mirrorSlots, bridge.getStatus().deviceName);
     }
 
@@ -161,6 +164,7 @@ void PadMirrorProcessor::timerCallback()
         {
             library.clearPad (pl.pad);
             s.deviceSlot = 0;
+            autoSendPaths[(size_t) pl.pad].clear();    // pusty pad z urządzenia nie wraca do urządzenia
             continue;
         }
 
@@ -172,6 +176,8 @@ void PadMirrorProcessor::timerCallback()
         s.pitch = juce::jlimit (-24.0f, 24.0f, pl.pitch);
         s.pan = pl.pan;
         s.gate = pl.gate ? 1 : 0;
+        s.trimStart = pl.trimStart;
+        s.trimEnd = pl.trimEnd;
         library.sendChangeMessage();
     }
 
@@ -217,8 +223,29 @@ bool PadMirrorProcessor::uploadPadToDevice (int pad)
     job.file = file;
     job.preferredSlot = library.settings (pad).deviceSlot.load();
     job.deviceName = bridge.getStatus().deviceName;
+    job.trimStart = library.settings (pad).trimStart.load();
+    job.trimEnd = library.settings (pad).trimEnd.load();
     uploader.enqueue (job);
     return true;
+}
+
+void PadMirrorProcessor::trimEditedOnPad (int pad)
+{
+    // Trim edited in the window: a pad that is on the device (slot known) gets the same trim there (auto send).
+    if (! pm::isValidPad (pad) || pSync->load() < 0.5f)
+        return;
+    const auto& s = library.settings (pad);
+    if (s.deviceSlot.load() <= 0 || library.getPadInfo (pad).state != pm::SampleLibrary::PadState::loaded)
+        return;
+
+    pm::DeviceLink::Job job;
+    job.pad = pad;
+    job.trimOnly = true;
+    job.preferredSlot = s.deviceSlot.load();
+    job.deviceName = bridge.getStatus().deviceName;
+    job.trimStart = s.trimStart.load();
+    job.trimEnd = s.trimEnd.load();
+    uploader.enqueue (job);
 }
 
 void PadMirrorProcessor::checkAutoSend()
@@ -230,7 +257,7 @@ void PadMirrorProcessor::checkAutoSend()
         return;    // host mógł jeszcze nie wczytać stanu sesji
 
     const auto cache = pm::DeviceLink::getCacheFolder();
-    const bool enabled = pAutoSend->load() > 0.5f;
+    const bool enabled = pSync->load() > 0.5f;    // jeden przełącznik sync = w obie strony
 
     for (int pad = 0; pad < pm::numPads; ++pad)
     {
@@ -242,9 +269,23 @@ void PadMirrorProcessor::checkAutoSend()
         if (path == autoSendPaths[(size_t) pad])
             continue;
 
+        const bool hadSample = autoSendPaths[(size_t) pad].isNotEmpty();
         autoSendPaths[(size_t) pad] = path;
-        if (autoSendReady && enabled && path.isNotEmpty() && ! juce::File (path).isAChildOf (cache))
+        if (! autoSendReady || ! enabled)
+            continue;
+
+        if (path.isNotEmpty() && ! juce::File (path).isAChildOf (cache))
             uploadPadToDevice (pad);
+        else if (path.isEmpty() && hadSample && info.state == pm::SampleLibrary::PadState::empty)
+        {
+            // pad wyczyszczony w lustrze (clear) -> pusty także w urządzeniu
+            library.settings (pad).deviceSlot = 0;
+            pm::DeviceLink::Job job;
+            job.pad = pad;
+            job.clearOnly = true;
+            job.deviceName = bridge.getStatus().deviceName;
+            uploader.enqueue (job);
+        }
     }
 
     autoSendReady = true;
@@ -648,4 +689,99 @@ void PadMirrorProcessor::setStateInformation (const void* data, int sizeInBytes)
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()
 {
     return new PadMirrorProcessor();
+}
+
+juce::File PadMirrorProcessor::getChopFolder()
+{
+    return juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory)
+               .getChildFile ("TKSounds").getChildFile ("PadMirror").getChildFile ("Chops");
+}
+
+juce::String PadMirrorProcessor::chopPad (int pad, bool transients, int count)
+{
+    // Kawałki zapisujemy jako osobne pliki WAV (pełna jakość źródła) i wczytujemy na kolejne pady jak zwykłe sample:
+    // zapis w sesji, auto send do urządzenia i sync działają bez zmian.
+    if (! pm::isValidPad (pad))
+        return {};
+    pm::SampleData::Ptr data (library.getSample (pad));
+    if (data == nullptr || data->original.getNumSamples() < 64)
+        return "chop: no sample on this pad";
+
+    const auto& src = data->original;
+    const auto& s = library.settings (pad);
+    const int total = src.getNumSamples();
+    const int start = juce::jlimit (0, total - 2, (int) ((double) s.trimStart.load() * total));
+    const int end = juce::jlimit (start + 2, total, (int) std::ceil ((double) s.trimEnd.load() * total));
+
+    count = juce::jlimit (1, pm::chop::maxSlices, count);
+    auto bounds = transients ? pm::chop::transientSlices (src, data->originalRate, start, end, count)
+                             : pm::chop::equalSlices (start, end, count);
+    // pierwszy kawałek na tym padzie, reszta na wolne pady (zajęte nie są nadpisywane)
+    const auto pads = pm::chop::chopTargets (pad, (int) bounds.size() - 1, [this] (int p)
+    {
+        return library.getPadInfo (p).state == pm::SampleLibrary::PadState::empty;
+    });
+    int slices = (int) pads.size();
+    if (slices < 1)
+        return "chop: nothing to cut";
+    const bool shortOfPads = slices < (int) bounds.size() - 1;
+    if (shortOfPads)
+    {
+        // za mało wolnych padów: kawałki liczone od nowa dla tylu padów, ile jest (nic nie ginie)
+        bounds = transients ? pm::chop::transientSlices (src, data->originalRate, start, end, slices)
+                            : pm::chop::equalSlices (start, end, slices);
+        slices = juce::jmin (slices, (int) bounds.size() - 1);
+    }
+
+    const auto baseName = library.getPadInfo (pad).name;
+    const auto folder = getChopFolder().getChildFile (juce::File::createLegalFileName (baseName) + " "
+                                                      + juce::Time::getCurrentTime().formatted ("%Y%m%d-%H%M%S"));
+    if (! folder.createDirectory())
+        return "chop: cannot create " + folder.getFullPathName();
+
+    const float gainDb = s.gainDb.load(), pitch = s.pitch.load();
+    const int gate = s.gate.load(), character = s.character.load();
+    const int fade = juce::jmax (1, (int) (data->originalRate * 0.003));   // 3 ms wyciszenia na końcu kawałka
+
+    for (int i = 0; i < slices; ++i)
+    {
+        const int a = bounds[(size_t) i], n = bounds[(size_t) i + 1] - a;
+        juce::AudioBuffer<float> piece (src.getNumChannels(), n);
+        for (int ch = 0; ch < src.getNumChannels(); ++ch)
+            piece.copyFrom (ch, 0, src, ch, a, n);
+        if (bounds[(size_t) i + 1] < end || end < total)
+            piece.applyGainRamp (juce::jmax (0, n - fade), juce::jmin (fade, n), 1.0f, 0.0f);
+
+        // numer na początku nazwy: urządzenie skraca nazwy do 16 znaków
+        const auto file = folder.getChildFile (juce::String (i + 1).paddedLeft ('0', 2) + " "
+                                               + juce::File::createLegalFileName (baseName) + ".wav");
+        {
+            std::unique_ptr<juce::OutputStream> os (new juce::FileOutputStream (file));
+            juce::WavAudioFormat wav;
+            const auto opts = juce::AudioFormatWriterOptions().withSampleRate (data->originalRate)
+                                  .withNumChannels (src.getNumChannels()).withBitsPerSample (24);
+            auto writer = wav.createWriterFor (os, opts);
+            if (writer == nullptr || ! writer->writeFromAudioSampleBuffer (piece, 0, n))
+                return "chop: cannot write " + file.getFileName();
+        }
+
+        const int target = pads[(size_t) i];
+        auto& t = library.settings (target);
+        t.gainDb = gainDb;
+        t.pitch = pitch;
+        t.pan = 0.0f;
+        t.gate = gate;
+        t.character = character;
+        t.deviceSlot = 0;
+        library.loadFile (target, file);
+    }
+
+    library.sendChangeMessage();
+    auto padName = [] (int p) { return juce::String::charToString ((juce::juce_wchar) pm::groupLetter (pm::groupOfPad (p)))
+                                       + " " + pm::padLabel (pm::indexInGroup (p)); };
+    juce::StringArray names;
+    for (int i = 0; i < slices; ++i)
+        names.add (padName (pads[(size_t) i]));
+    return "chop: " + juce::String (slices) + " slices -> " + names.joinIntoString (", ")
+           + (shortOfPads ? " (no more free pads)" : juce::String());
 }

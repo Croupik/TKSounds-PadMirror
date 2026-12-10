@@ -36,6 +36,11 @@ namespace pm
         stopThread (30000);    // przerwanie w połowie pliku zostawia urządzenie w złym stanie - czekamy na koniec
     }
 
+    void DeviceLink::setSysexProduct (uint8_t product)
+    {
+        client->client.setProduct (product);
+    }
+
     juce::File DeviceLink::getCacheFolder()
     {
         return juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory)
@@ -49,7 +54,17 @@ namespace pm
             const juce::ScopedLock sl (lock);
             for (auto& j : jobs)
                 if (j.pad == job.pad)
-                    return;                     // ten pad już czeka
+                {
+                    // ten pad już czeka: nowsze przycięcie wygrywa, upload zostaje uploadem
+                    if (job.trimOnly && ! j.clearOnly)
+                    {
+                        j.trimStart = job.trimStart;
+                        j.trimEnd = job.trimEnd;
+                    }
+                    else
+                        j = job;
+                    return;
+                }
             jobs.push_back (job);
             status.queued = (int) jobs.size();
             if (! status.busy)
@@ -170,7 +185,7 @@ namespace pm
 
             if (have)
             {
-                if (! upload (job))
+                if (! (job.clearOnly ? sendClear (job) : job.trimOnly ? sendTrim (job) : upload (job)))
                 {
                     // po błędzie urządzenia nie wysyłamy reszty kolejki
                     closeClient();
@@ -224,7 +239,7 @@ namespace pm
         if (! ensureOpen (job.deviceName))
             return fail (juce::String::fromUTF8 ("cannot connect to device (usb midi)"));
 
-        // slot: poprzedni slot tego pada, jeśli wciąż ma ten sam sampel (ta sama nazwa), inaczej pierwszy wolny
+        // slot (tylko 700-899): poprzedni slot tego pada, jeśli wciąż ma ten sam sampel (ta sama nazwa), inaczej pierwszy wolny
         const std::string sampleName = ep::sanitizeName (job.file.getFileNameWithoutExtension().toStdString());
         std::vector<ep::Node> sounds;
         auto r = ep.listSounds (sounds);
@@ -236,7 +251,7 @@ namespace pm
             used.insert (n.fid);
 
         int slot = 0;
-        if (job.preferredSlot >= minDeviceSlot && job.preferredSlot <= maxDeviceSlot)
+        if (job.preferredSlot >= firstUploadSlot && job.preferredSlot <= lastUploadSlot)
         {
             if (used.count (job.preferredSlot) == 0)
                 slot = job.preferredSlot;
@@ -249,12 +264,12 @@ namespace pm
             }
         }
 
-        for (int s = minDeviceSlot; slot == 0 && s <= maxDeviceSlot; ++s)
+        for (int s = firstUploadSlot; slot == 0 && s <= lastUploadSlot; ++s)
             if (used.count (s) == 0)
                 slot = s;
 
         if (slot == 0)
-            return fail (juce::String::fromUTF8 ("no free slot on device (1-999)"));
+            return fail ("no free slot on device (" + juce::String (firstUploadSlot) + "-" + juce::String (lastUploadSlot) + ")");
 
         setStatus (juce::String::fromUTF8 ("sending to slot ") + juce::String (slot) + "...", false, job.pad);
         r = ep.writeSound (slot, pcm, sampleName, [this] (float f)
@@ -269,6 +284,8 @@ namespace pm
         r = ep.activeProjectFid (projectFileId);
         if (r.wasOk())
             r = ep.assignPad (projectFileId, job.pad, slot);
+        if (r.wasOk())
+            r = writePadTrim (projectFileId, job.pad, slot, job.trimStart, job.trimEnd, pcm.size() / 2);
         if (r.failed())
             return fail (juce::String::fromUTF8 ("sample in slot ") + juce::String (slot)
                          + juce::String::fromUTF8 (", but not assigned to pad: ") + r.getErrorMessage());
@@ -400,10 +417,17 @@ namespace pm
                 if (name.isEmpty())
                     name = "slot";
 
+                // cały sampel (przycięcie pada idzie do ustawień lustra, nie do pliku)
                 const auto file = getCacheFolder().getChildFile (juce::String (slot).paddedLeft ('0', 3) + " " + name + " "
-                                                                 + juce::String::toHexString ((juce::int64) crc) + " "
-                                                                 + juce::String (start) + "-" + juce::String (end) + ".wav");
-                if (! file.existsAsFile())
+                                                                 + juce::String::toHexString ((juce::int64) crc) + ".wav");
+                size_t frames = 0;
+                if (file.existsAsFile())
+                {
+                    juce::WavAudioFormat wav;
+                    std::unique_ptr<juce::AudioFormatReader> reader (wav.createReaderFor (file.createInputStream().release(), true));
+                    frames = reader != nullptr ? (size_t) reader->lengthInSamples : 0;
+                }
+                if (frames == 0)
                 {
                     setSyncStatus ("sync: downloading " + padName (pad) + " (slot " + juce::String (slot) + ")...", false);
                     std::vector<uint8_t> pcm;
@@ -411,15 +435,16 @@ namespace pm
                     if (r.failed())
                         return failed ("sync: " + r.getErrorMessage());
 
-                    // przycięcie z pada (w ramkach)
-                    const size_t frameBytes = (size_t) juce::jlimit (1, 2, channels) * 2;
-                    const size_t frames = pcm.size() / frameBytes;
-                    const size_t s0 = (size_t) juce::jlimit (0L, (long) frames, start);
-                    const size_t s1 = end > 0 ? (size_t) juce::jlimit ((long) s0, (long) frames, end) : frames;
-                    std::vector<uint8_t> trimmed (pcm.begin() + (std::ptrdiff_t) (s0 * frameBytes),
-                                                  pcm.begin() + (std::ptrdiff_t) (s1 * frameBytes));
-                    if (trimmed.empty() || ! ep::writeDeviceWav (file, trimmed, channels, rate))
+                    frames = pcm.size() / ((size_t) juce::jlimit (1, 2, channels) * 2);
+                    if (frames == 0 || ! ep::writeDeviceWav (file, pcm, channels, rate))
                         return failed (juce::String::fromUTF8 ("sync: cannot write sample ") + file.getFileName());
+                }
+
+                if (frames > 0)
+                {
+                    const double n = (double) frames;
+                    pl.trimStart = (float) juce::jlimit (0.0, 1.0, (double) start / n);
+                    pl.trimEnd = end > 0 ? (float) juce::jlimit ((double) pl.trimStart, 1.0, (double) end / n) : 1.0f;
                 }
 
                 pl.newSample = file.getFullPathName() != lastFile[(size_t) pad];
@@ -433,5 +458,115 @@ namespace pm
 
         setSyncStatus ("sync: project " + juce::String ((project - 3000) / 1000 + 1) + ", "
                        + juce::String (assigned) + juce::String::fromUTF8 (" pads with sound"), false);
+    }
+
+    //==============================================================================================
+    juce::Result DeviceLink::writePadTrim (int projectFileId, int pad, int slot, float trimStart, float trimEnd, size_t frames)
+    {
+        if (frames == 0)
+            return juce::Result::ok();
+        const auto s0 = (long long) juce::jlimit (0.0, (double) frames - 1.0, std::floor ((double) trimStart * (double) frames));
+        const auto s1 = (long long) juce::jlimit ((double) s0 + 1.0, (double) frames, std::ceil ((double) trimEnd * (double) frames));
+        auto r = client->client.setMetadata (ep::padFid (projectFileId, pad),
+                                             "{\"sample.start\":" + std::to_string (s0) + ",\"sample.end\":" + std::to_string (s1) + "}");
+
+        // sync nie traktuje własnej zmiany jako zmiany w urządzeniu
+        if (r.wasOk() && projectFileId == lastProject)
+        {
+            std::string json;
+            if (client->client.getMetadata (ep::padFid (projectFileId, pad), {}, json).wasOk())
+                lastJson[(size_t) pad] = json;
+            lastSlot[(size_t) pad] = slot;
+        }
+        return r;
+    }
+
+    bool DeviceLink::sendTrim (const Job& job)
+    {
+        auto& ep = client->client;
+        const int slot = job.preferredSlot;
+        if (slot < minDeviceSlot || slot > maxDeviceSlot)
+            return true;
+
+        setStatus ("trim -> device...", false, job.pad);
+        if (! ensureOpen (job.deviceName))
+        {
+            setStatus (juce::String::fromUTF8 ("cannot connect to device (usb midi)"), true, job.pad);
+            return false;
+        }
+
+        std::vector<ep::Node> sounds;
+        auto r = ep.listSounds (sounds);
+        size_t bytes = 0;
+        for (auto& n : sounds)
+            if (n.fid == slot)
+                bytes = n.size;
+
+        std::string meta;
+        if (r.wasOk())
+            r = ep.getMetadata (slot, "channels", meta);
+        const size_t frames = bytes / ((size_t) juce::jlimit (1, 2, (int) ep::jsonNumber (meta, "channels", 1)) * 2);
+
+        int project = 0;
+        if (r.wasOk())
+            r = ep.activeProjectFid (project);
+
+        // pad w urządzeniu musi nadal grać ten slot - inaczej przycięcie dotyczyłoby innego dźwięku
+        int padSlot = 0;
+        if (r.wasOk())
+            r = ep.padSlot (project, job.pad, padSlot);
+        if (r.wasOk() && padSlot != slot)
+        {
+            setStatus ("pad " + padName (job.pad) + ": device plays another sound - trim not sent", false, job.pad);
+            return true;
+        }
+
+        if (r.wasOk())
+            r = frames > 0 ? writePadTrim (project, job.pad, slot, job.trimStart, job.trimEnd, frames)
+                           : juce::Result::fail ("slot " + juce::String (slot) + " not found");
+        if (r.failed())
+        {
+            setStatus (r.getErrorMessage(), true, job.pad);
+            return false;
+        }
+
+        setStatus ("pad " + padName (job.pad) + ": trim sent", false, job.pad);
+        return true;
+    }
+
+    bool DeviceLink::sendClear (const Job& job)
+    {
+        auto& ep = client->client;
+        setStatus ("clearing pad on device...", false, job.pad);
+        if (! ensureOpen (job.deviceName))
+        {
+            setStatus (juce::String::fromUTF8 ("cannot connect to device (usb midi)"), true, job.pad);
+            return false;
+        }
+
+        int project = 0, padSlot = 0;
+        auto r = ep.activeProjectFid (project);
+        if (r.wasOk())
+            r = ep.padSlot (project, job.pad, padSlot);
+        if (r.wasOk() && padSlot != 0)
+            r = ep.assignPad (project, job.pad, 0);    // tylko odpięcie dźwięku od pada, sampel zostaje w bibliotece urządzenia
+        if (r.failed())
+        {
+            setStatus (r.getErrorMessage(), true, job.pad);
+            return false;
+        }
+
+        // sync nie traktuje własnej zmiany jako zmiany w urządzeniu
+        if (project == lastProject)
+        {
+            std::string json;
+            if (ep.getMetadata (ep::padFid (project, job.pad), {}, json).wasOk())
+                lastJson[(size_t) job.pad] = json;
+            lastSlot[(size_t) job.pad] = 0;
+            lastFile[(size_t) job.pad].clear();
+        }
+
+        setStatus ("pad " + padName (job.pad) + ": cleared on device", false, job.pad);
+        return true;
     }
 }

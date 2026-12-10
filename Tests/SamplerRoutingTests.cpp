@@ -181,6 +181,29 @@ public:
             expect (lo >= 9 && lo <= 11, "character length " + juce::String (lo));
         }
 
+        beginTest ("trim: only the part between start and end plays");
+        {
+            Rig rig;
+            auto& s = rig.library.settings (0);
+            s.trimStart = 0.25f;   // 4800 samples -> 1200 .. 1680 = 480 samples
+            s.trimEnd = 0.35f;
+            int audible = 0;
+            for (int b = 0; b < 12; ++b)
+            {
+                rig.run (b == 0 ? noteOn (36) : juce::MidiBuffer());
+                for (int i = 0; i < block; ++i)
+                    if (std::abs (rig.out.getSample (2, i)) > 0.01f)
+                        ++audible;
+            }
+            expect (std::abs (audible - 480) <= 2, "audible samples: " + juce::String (audible));
+
+            // the trim is saved with the session
+            auto tree = rig.library.toValueTree();
+            pm::SampleLibrary other;
+            other.fromValueTree (tree);
+            expectWithinAbsoluteError (other.settings (0).trimStart.load(), 0.25f, 1.0e-6f);
+            expectWithinAbsoluteError (other.settings (0).trimEnd.load(), 0.35f, 1.0e-6f);
+        }
         beginTest ("same pad retrigger chokes the previous voice");
         {
             Rig rig;

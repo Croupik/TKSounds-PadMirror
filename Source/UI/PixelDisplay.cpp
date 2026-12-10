@@ -76,8 +76,9 @@ namespace pm::ui
 
     void PixelDisplay::paint (juce::Graphics& g)
     {
+        const auto& colours = themeOf (*this);
         auto bounds = getLocalBounds().toFloat();
-        g.setColour (colours::screen);
+        g.setColour (colours.screen);
         g.fillRoundedRectangle (bounds, 4.0f);
 
         // siatka: columns znaków po 6 punktów (5 + odstęp), rows wierszy po 9 punktów (7 + 2)
@@ -126,9 +127,9 @@ namespace pm::ui
             }
         }
 
-        g.setColour (colours::screenOff);
+        g.setColour (colours.screenOff);
         g.fillRectList (off);
-        g.setColour (colours::screenOn);
+        g.setColour (colours.screenOn);
         g.fillRectList (on);
     }
 }
