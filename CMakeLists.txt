@@ -11,18 +11,18 @@
 
 cmake_minimum_required(VERSION 3.22)
 
-project(PADMIRROR VERSION 0.3.0 LANGUAGES C CXX)
+# macOS: must be set before project(), which otherwise creates these cache entries itself (host arch only,
+# deployment target = the build machine's macOS) and the values below are then ignored. Ignored on other platforms.
+set(CMAKE_OSX_DEPLOYMENT_TARGET "12.0" CACHE STRING "Minimum macOS version (oldest that current Xcode can target)")
+set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64" CACHE STRING "Universal binary")
+
+project(PADMIRROR VERSION 0.3.1 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 if(MSVC)
     add_compile_options(/utf-8)   # źródła w UTF-8 (polskie komunikaty)
-endif()
-
-if(APPLE)
-    set(CMAKE_OSX_DEPLOYMENT_TARGET "10.15" CACHE STRING "Minimum macOS version")
-    set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64" CACHE STRING "Universal binary")
 endif()
 
 # --- JUCE --------------------------------------------------------------------------------------

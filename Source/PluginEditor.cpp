@@ -462,7 +462,7 @@ void MirrorPanel::paint (juce::Graphics& g)
     g.drawText ("padmirror", 24, 10, 200, 26, juce::Justification::centredLeft);
     g.setColour (colours.inkSoft);
     g.setFont (mono (11.5f));
-    g.drawText ("tksounds  /  midi control + sample mirror", 152, 12, 400 - 130, 24, juce::Justification::centredLeft);
+    g.drawText ("tksounds  /  midi control + sample mirror", 152, 12, 410, 24, juce::Justification::centredLeft);   // do przycisku device tools (x 572)
 
     // linie podziału
     g.setColour (colours.bodyDark);
