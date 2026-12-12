@@ -11,17 +11,8 @@ namespace pm::ui
 
     DevicePanel::DevicePanel (MidiBridge& b, juce::AudioProcessorValueTreeState& s) : bridge (b), apvts (s)
     {
-        for (auto* l : { &modeLabel, &portLabel, &channelLabel })
-        {
-            l->setFont (mono (11.5f));
-            l->setColour (juce::Label::textColourId, buildTheme.inkSoft);
-            addAndMakeVisible (*l);
-        }
-        modeLabel.setText ("midi out", juce::dontSendNotification);
-        portLabel.setText ("port", juce::dontSendNotification);
-        channelLabel.setText ("ch", juce::dontSendNotification);
 
-        mode.addItemList ({ "off", "port", "host" }, 1);
+        mode.addItemList ({ "off", "port", "host (daw)" }, 1);
         mode.setTooltip (juce::String::fromUTF8 ("port: the plugin opens the device port itself (with clock)\n"
                                                  "host: midi goes from the plugin to the DAW (VST3, no clock)"));
         mode.onChange = [this] { setParam (param::bridgeMode, (float) (mode.getSelectedId() - 1)); };
@@ -46,16 +37,6 @@ namespace pm::ui
         };
         addAndMakeVisible (port);
 
-        status.setFont (mono (11.5f));
-        status.setJustificationType (juce::Justification::topLeft);
-        status.setMinimumHorizontalScale (1.0f);
-        addAndMakeVisible (status);
-
-        midiIn.setFont (mono (11.0f));
-        midiIn.setColour (juce::Label::textColourId, buildTheme.inkSoft);
-        midiIn.setMinimumHorizontalScale (0.7f);
-        midiIn.setTooltip (juce::String::fromUTF8 ("last messages from the device (midi in) - play a pad"));
-        addAndMakeVisible (midiIn);
 
         update();
     }
@@ -129,24 +110,20 @@ namespace pm::ui
         }
     }
 
+    void DevicePanel::paint (juce::Graphics& g)
+    {
+        // wiersze ustawień jak w makiecie: etykieta 12 px (110 px), pole od 120 px, co 44 px
+        const auto& c = themeOf (*this);
+        const char* labels[] = { "midi out", "channel", "port" };
+        for (int i = 0; i < 3; ++i)
+            draw::text (g, labels[i], { 0.0f, (float) i * 44.0f, 110.0f, 32.0f }, 12.0f, 400, c.inkSoft);
+    }
+
     void DevicePanel::resized()
     {
-        auto r = getLocalBounds();
-
-        auto line1 = r.removeFromTop (24);
-        modeLabel.setBounds (line1.removeFromLeft (62));
-        mode.setBounds (line1.removeFromLeft (76));
-        line1.removeFromLeft (10);
-        channelLabel.setBounds (line1.removeFromLeft (24));
-        channel.setBounds (line1.removeFromLeft (56));
-        r.removeFromTop (6);
-
-        auto line2 = r.removeFromTop (24);
-        portLabel.setBounds (line2.removeFromLeft (62));
-        port.setBounds (line2);
-        r.removeFromTop (4);
-
-        midiIn.setBounds (r.removeFromBottom (16));
-        status.setBounds (r);
+        const int x = 120, w = getWidth() - 120;
+        mode.setBounds (x, 0, w, 32);
+        channel.setBounds (x, 44, w, 32);
+        port.setBounds (x, 88, w, 32);
     }
 }

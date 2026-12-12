@@ -3,58 +3,31 @@
 
 namespace pm::ui
 {
-    namespace
-    {
-        void styleLabel (juce::Label& l, const juce::String& text, float size = 11.5f)
-        {
-            l.setText (text, juce::dontSendNotification);
-            l.setFont (mono (size));
-            l.setColour (juce::Label::textColourId, buildTheme.inkSoft);
-            l.setJustificationType (juce::Justification::centredLeft);
-        }
-    }
+    // Układ jak w makiecie (karta 290 x 656, margines 16): tytuł, sampel, przebieg 70 px, gain / pan / pitch,
+    // one-shot / gate, wyjście, charakter, na dole load / chop / clear i stan na urządzeniu.
 
     PadInspector::PadInspector (SampleLibrary& lib, DeviceLink& up) : library (lib), uploader (up)
     {
-        title.setFont (mono (15.0f, true));
-        title.setColour (juce::Label::textColourId, buildTheme.ink);
-        addAndMakeVisible (title);
-
-        sampleName.setFont (mono (12.0f));
-        sampleName.setColour (juce::Label::textColourId, buildTheme.ink);
-        sampleName.setMinimumHorizontalScale (0.6f);
-        addAndMakeVisible (sampleName);
-
-        for (auto* b : { &loadButton, &clearButton })
+        for (auto* b : { &loadButton, &clearButton, &chopButton })
             addAndMakeVisible (*b);
 
         trim.onTrimEdited = [this] (int p) { if (onTrimEdited != nullptr) onTrimEdited (p); };
+        addAndMakeVisible (trim);
 
         chopButton.setTooltip ("chop: cut this pad's sample (the trimmed part) into up to 12 slices. the first slice stays on this pad,\n"
                                "the others go to free (empty) pads of this group, then the next groups (7 8 9 / 4 5 6 / 1 2 3 / . 0 enter).\n"
                                "pads with a sample are never overwritten.");
         chopButton.onClick = [this] { showChopMenu(); };
-        addAndMakeVisible (chopButton);
-        addAndMakeVisible (trim);
 
-        loadButton.setTooltip (juce::String::fromUTF8 ("choose a wav / aiff file (or drop a file on a pad)"));
+        loadButton.setTooltip ("choose a wav / aiff file (or drop a file on a pad)");
         loadButton.onClick = [this] { if (onLoadRequest) onLoadRequest (pad); };
         clearButton.onClick = [this] { library.clearPad (pad); };
 
-        styleLabel (gainLabel, "gain");
-        styleLabel (panLabel, "pan");
-        styleLabel (pitchLabel, "pitch");
-        styleLabel (modeLabel, "play");
-        styleLabel (outLabel, "out");
-        styleLabel (charLabel, "character");
-
-        for (auto* l : { &gainLabel, &panLabel, &pitchLabel, &modeLabel, &outLabel, &charLabel })
-            addAndMakeVisible (*l);
-
         setupSlider (gain, -48.0, 12.0, 0.1, false);
-        gain.setTextValueSuffix (" db");
+        gain.setSkewFactorFromMidPoint (-6.0);
         gain.setDoubleClickReturnValue (true, 0.0);
-        gain.onValueChange = [this] { library.settings (pad).gainDb = (float) gain.getValue(); };
+        gain.textFromValueFunction = [] (double v) { return juce::String (v, 1) + " db"; };
+        gain.onValueChange = [this] { library.settings (pad).gainDb = (float) gain.getValue(); repaint(); };
 
         setupSlider (pan, -1.0, 1.0, 0.01, true);
         pan.setDoubleClickReturnValue (true, 0.0);
@@ -63,12 +36,12 @@ namespace pm::ui
             const int p = juce::roundToInt (std::abs (v) * 100.0);
             return p == 0 ? juce::String ("c") : (v < 0 ? "l" : "r") + juce::String (p);
         };
-        pan.onValueChange = [this] { library.settings (pad).pan = (float) pan.getValue(); };
+        pan.onValueChange = [this] { library.settings (pad).pan = (float) pan.getValue(); repaint(); };
 
         setupSlider (pitch, -24.0, 24.0, 1.0, true);
         pitch.setDoubleClickReturnValue (true, 0.0);
         pitch.textFromValueFunction = [] (double v) { return (v > 0 ? "+" : "") + juce::String (juce::roundToInt (v)) + " st"; };
-        pitch.onValueChange = [this] { library.settings (pad).pitch = (float) pitch.getValue(); };
+        pitch.onValueChange = [this] { library.settings (pad).pitch = (float) pitch.getValue(); repaint(); };
 
         for (auto* b : { &oneShot, &gate })
         {
@@ -77,16 +50,12 @@ namespace pm::ui
         }
         oneShot.onClick = [this] { setGate (false); };
         gate.onClick = [this] { setGate (true); };
-        gate.setTooltip (juce::String::fromUTF8 ("gate: the sound plays while the note is held"));
+        gate.setTooltip ("gate: the sound plays while the note is held");
 
         output.addItem ("main", 1);
         for (int i = 1; i <= numAuxOutputs; ++i)
             output.addItem ("out " + juce::String (i), i + 1);
         output.onChange = [this] { library.settings (pad).output = output.getSelectedId() - 1; refresh(); };
-
-        outHint.setFont (mono (11.0f));
-        outHint.setColour (juce::Label::textColourId, buildTheme.orange);
-        addAndMakeVisible (outHint);
         addAndMakeVisible (output);
 
         const char* charNames[] = { "off", "46.9k", "32k", "26.3k" };
@@ -94,25 +63,15 @@ namespace pm::ui
         {
             auto& b = character[(size_t) i];
             b.setButtonText (charNames[i]);
+            b.getProperties().set ("fontPx", 11.0f);
             b.onClick = [this, i] { setCharacter (i); };
             addAndMakeVisible (b);
         }
-        character[0].setTooltip (juce::String::fromUTF8 ("device character: resample to the device's native rate"));
+        character[0].setTooltip ("device character: resample to the device's native rate");
 
-        styleLabel (deviceLabel, "device");
-        addAndMakeVisible (deviceLabel);
-        uploadButton.setTooltip (juce::String::fromUTF8 ("experimental: uploads the pad sample to a free slot on the device (mono 46 875 hz)\n"
-                                                         "and assigns it to the same pad in the device's active project.\n"
-                                                         "close the browser sample tool meanwhile. about 3 s of sending per 1 s of audio."));
+        uploadButton.setTooltip ("experimental: uploads the pad sample to a free slot on the device (mono 46 875 hz)\n"
+                                 "and assigns it to the same pad in the device's active project.");
         uploadButton.onClick = [this] { if (onUploadRequest) onUploadRequest (pad); };
-        addAndMakeVisible (uploadButton);
-        uploadStatus.setFont (mono (10.5f));
-        uploadStatus.setMinimumHorizontalScale (0.6f);
-        uploadStatus.setJustificationType (juce::Justification::topLeft);
-        addAndMakeVisible (uploadStatus);
-
-        for (auto* s : { &pan, &pitch })
-            s->updateText();
 
         setPad (0);
     }
@@ -120,10 +79,7 @@ namespace pm::ui
     void PadInspector::setupSlider (juce::Slider& s, double min, double max, double step, bool bipolar)
     {
         s.setSliderStyle (juce::Slider::LinearHorizontal);
-        s.setColour (juce::Slider::textBoxTextColourId, buildTheme.ink);
-        s.setColour (juce::Slider::textBoxBackgroundColourId, juce::Colours::transparentBlack);
-        s.setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
-        s.setTextBoxStyle (juce::Slider::TextBoxRight, false, 62, 20);
+        s.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
         s.setRange (min, max, step);
         if (bipolar)
             s.getProperties().set ("bipolar", true);
@@ -151,82 +107,80 @@ namespace pm::ui
 
     void PadInspector::refresh()
     {
-        const auto& colours = themeOf (*this);
         const auto& s = library.settings (pad);
         const auto info = library.getPadInfo (pad);
-
-        title.setText ("pad " + juce::String::charToString ((juce::juce_wchar) groupLetter (groupOfPad (pad)))
-                           + " " + padLabel (indexInGroup (pad)) + "   note " + juce::String (noteForPad (pad)),
-                       juce::dontSendNotification);
 
         juce::String text;
         switch (info.state)
         {
-            case SampleLibrary::PadState::empty:   text = juce::String::fromUTF8 ("empty - drop a file on the pad"); break;
-            case SampleLibrary::PadState::loading: text = juce::String::fromUTF8 ("loading: ") + info.name; break;
-            case SampleLibrary::PadState::loaded:  text = info.name + "  " + juce::String (info.lengthSeconds, 2) + " s"; break;
+            case SampleLibrary::PadState::empty:   text = "empty - drop a file on the pad"; break;
+            case SampleLibrary::PadState::loading: text = "loading: " + info.name; break;
+            case SampleLibrary::PadState::loaded:  text = info.name + juce::String::fromUTF8 (" · ") + juce::String (info.lengthSeconds, 2) + " s"; break;
             case SampleLibrary::PadState::missing: text = "file not found: " + info.path; break;
             case SampleLibrary::PadState::error:   text = info.error + ": " + info.name; break;
         }
-        sampleName.setText (text.toLowerCase(), juce::dontSendNotification);
-        sampleName.setColour (juce::Label::textColourId,
-                              info.state == SampleLibrary::PadState::missing || info.state == SampleLibrary::PadState::error
-                                  ? colours.orange : colours.ink);
-        sampleName.setTooltip (info.path);
+        sampleText = text.toLowerCase();
+        sampleProblem = info.state == SampleLibrary::PadState::missing || info.state == SampleLibrary::PadState::error;
         clearButton.setEnabled (info.state != SampleLibrary::PadState::empty);
-        refreshUpload();
 
-        gain.setValue (s.gainDb.load(), juce::dontSendNotification);
-        pan.setValue (s.pan.load(), juce::dontSendNotification);
-        pitch.setValue (s.pitch.load(), juce::dontSendNotification);
+        if (! gain.isMouseButtonDown())  gain.setValue (s.gainDb.load(), juce::dontSendNotification);
+        if (! pan.isMouseButtonDown())   pan.setValue (s.pan.load(), juce::dontSendNotification);
+        if (! pitch.isMouseButtonDown()) pitch.setValue (s.pitch.load(), juce::dontSendNotification);
         output.setSelectedId (s.output.load() + 1, juce::dontSendNotification);
 
         const int assigned = s.output.load();
         const int actual = effectiveBus != nullptr ? effectiveBus (assigned) : assigned;
-        outHint.setText (actual != assigned ? juce::String::fromUTF8 ("→ main") : juce::String(),
-                         juce::dontSendNotification);
-        outHint.setTooltip (juce::String::fromUTF8 ("this output is disabled in the DAW (or multi-out is off) - the pad plays on main"));
+        outFallback = actual != assigned;
+        output.setTooltip (outFallback ? "this output is disabled in the daw (or multi-out is off) - the pad plays on main" : juce::String());
 
         oneShot.setToggleState (s.gate.load() == 0, juce::dontSendNotification);
         gate.setToggleState (s.gate.load() != 0, juce::dontSendNotification);
 
         for (int i = 0; i < 4; ++i)
             character[(size_t) i].setToggleState (s.character.load() == i, juce::dontSendNotification);
+
+        refreshUpload();
+        repaint();
     }
 
     void PadInspector::refreshUpload()
     {
-        const auto& colours = themeOf (*this);
         trim.refresh();
 
         const auto st = uploader.getStatus();
         const auto info = library.getPadInfo (pad);
         const bool hasFile = info.state == SampleLibrary::PadState::loaded;
         const bool thisPadBusy = st.busy && st.pad == pad;
-
-        uploadButton.setEnabled (hasFile && ! thisPadBusy);
         chopButton.setEnabled (hasFile);
 
         juce::String text;
-        bool error = false;
+        int tone = 0;    // 0 zwykły, 1 w porządku, 2 błąd
         if (thisPadBusy && st.progress > 0.0f)
-            text = juce::String::fromUTF8 ("sending ") + juce::String (juce::roundToInt (st.progress * 100.0f)) + " %";
+            text = "sending to the device " + juce::String (juce::roundToInt (st.progress * 100.0f)) + " %";
         else if (chopText.isNotEmpty() && juce::Time::getMillisecondCounter() - chopTime < 8000)
             text = chopText;
         else if (st.lastPad == pad && st.text.isNotEmpty())
         {
             text = st.text;
-            error = st.error;
+            tone = st.error ? 2 : 1;
         }
         else if (const int slot = library.settings (pad).deviceSlot.load(); slot > 0)
-            text = juce::String::fromUTF8 ("on device: slot ") + juce::String (slot);
+        {
+            text = "on device: synced (slot " + juce::String (slot) + ")";
+            tone = 1;
+        }
+        else if (hasFile)
+            text = "not on the device (pad menu: send)";
 
         if (st.queued > 0)
             text << "  (+" << st.queued << ")";
 
-        uploadStatus.setText (text, juce::dontSendNotification);
-        uploadStatus.setColour (juce::Label::textColourId, error ? colours.orange : colours.inkSoft);
-        uploadStatus.setTooltip (text);
+        if (text != statusText || tone != statusTone)
+        {
+            statusText = text;
+            statusTone = tone;
+            repaint (0, 620, getWidth(), 30);
+        }
     }
 
     void PadInspector::showChopMenu()
@@ -255,60 +209,68 @@ namespace pm::ui
 
     void PadInspector::paint (juce::Graphics& g)
     {
-        const auto& colours = themeOf (*this);
-        // cienkie linie podziału jak nadruk na obudowie
-        g.setColour (colours.bodyDark);
-        g.fillRect (0, 0, getWidth(), 1);
-        g.fillRect (0, uploadButton.getY() - 8, getWidth(), 1);
+        const auto& c = themeOf (*this);
+        draw::card (g, getLocalBounds().toFloat(), c.panel);
+
+        const float x = 16.0f, w = (float) getWidth() - 32.0f;
+        const juce::String title = "pad " + juce::String::charToString ((juce::juce_wchar) groupLetter (groupOfPad (pad)))
+                                   + "." + padLabel (indexInGroup (pad));
+        draw::text (g, title, { x, 16.0f, w, 27.0f }, 16.0f, 600, c.ink);
+        draw::text (g, "note " + juce::String (noteForPad (pad)), { x, 24.0f, w, 15.0f }, 12.0f, 400, c.inkSoft,
+                    juce::Justification::centredRight);
+        draw::text (g, sampleText, { x, 55.0f, w, 15.0f }, 12.0f, 400, sampleProblem ? c.orangeInk : c.ink);
+
+        const struct { const char* name; juce::Slider* s; float y; } rows[] = { { "gain", &gain, 164.0f }, { "pan", &pan, 191.0f },
+                                                                                 { "pitch", &pitch, 218.0f } };
+        for (auto& r : rows)
+        {
+            draw::text (g, r.name, { x, r.y, 44.0f, 15.0f }, 12.0f, 400, c.inkSoft);
+            draw::text (g, r.s->getTextFromValue (r.s->getValue()), { x + w - 56.0f, r.y, 56.0f, 15.0f }, 12.0f, 400, c.ink,
+                        juce::Justification::centredRight);
+        }
+
+        draw::text (g, "out", { x, 295.5f, 70.0f, 15.0f }, 12.0f, 400, c.inkSoft);
+        draw::text (g, "character", { x, 338.5f, 70.0f, 15.0f }, 12.0f, 400, c.inkSoft);
+
+        draw::text (g, statusText, { x, 626.0f, w, 14.0f }, 11.0f, 400,
+                    statusTone == 1 ? c.good : statusTone == 2 ? c.orangeInk : c.inkSoft);
+    }
+
+    void PadInspector::paintOverChildren (juce::Graphics& g)
+    {
+        if (! outFallback)
+            return;
+        // "out 1 -> main": pad gra na main, bo wyjście jest wyłączone w DAW-ie
+        const auto& c = themeOf (*this);
+        const auto f = font (12.0f);
+        const float tx = (float) output.getX() + 11.0f + textWidth (f, output.getText());
+        draw::text (g, juce::String::fromUTF8 (" → main"), { tx, (float) output.getY(), (float) output.getRight() - tx - 4.0f,
+                                                                (float) output.getHeight() }, 12.0f, 400, c.ink);
     }
 
     void PadInspector::resized()
     {
-        auto r = getLocalBounds().reduced (0, 8);
-        auto top = r.removeFromTop (24);
-        clearButton.setBounds (top.removeFromRight (56));
-        top.removeFromRight (6);
-        loadButton.setBounds (top.removeFromRight (56));
-        title.setBounds (top);
-        auto nameRow = r.removeFromTop (22);
-        chopButton.setBounds (nameRow.removeFromRight (56).reduced (0, 1));
-        nameRow.removeFromRight (6);
-        sampleName.setBounds (nameRow);
-        trim.setBounds (r.removeFromTop (44));
-        r.removeFromTop (6);
+        const int x = 16, w = getWidth() - 32;
+        trim.setBounds (x, 82, w, 70);
 
-        auto row = [&r] (juce::Label& label, int h = 22)
-        {
-            auto line = r.removeFromTop (h);
-            label.setBounds (line.removeFromLeft (70));
-            r.removeFromTop (4);
-            return line;
-        };
+        const int trackX = x + 54, trackW = w - 54 - 66;
+        gain.setBounds (trackX, 162, trackW, 20);
+        pan.setBounds (trackX, 189, trackW, 20);
+        pitch.setBounds (trackX, 216, trackW, 20);
 
-        gain.setBounds (row (gainLabel));
-        pan.setBounds (row (panLabel));
-        pitch.setBounds (row (pitchLabel));
+        const int half = (w - 6) / 2;
+        oneShot.setBounds (x, 245, half, 30);
+        gate.setBounds (x + w - half, 245, half, 30);
 
-        auto mode = row (modeLabel, 24);
-        oneShot.setBounds (mode.removeFromLeft (mode.getWidth() / 2 - 2));
-        mode.removeFromLeft (4);
-        gate.setBounds (mode);
+        output.setBounds (x + 76, 287, w - 76, 32);
 
-        auto outRow = row (outLabel, 24);
-        output.setBounds (outRow.removeFromLeft (100));
-        outRow.removeFromLeft (6);
-        outHint.setBounds (outRow);
+        const int cw = (w - 76 - 3 * 6) / 4;
+        for (int i = 0; i < 4; ++i)
+            character[(size_t) i].setBounds (x + 76 + i * (cw + 6), 331, i == 3 ? w - 76 - 3 * (cw + 6) : cw, 30);
 
-        auto chars = row (charLabel, 24);
-        const int w = (chars.getWidth() - 9) / 4;
-        for (auto& b : character)
-        {
-            b.setBounds (chars.removeFromLeft (w));
-            chars.removeFromLeft (3);
-        }
-
-        auto dev = row (deviceLabel, 24);
-        uploadButton.setBounds (dev.removeFromLeft (130));
-        uploadStatus.setBounds (r.removeFromTop (22).withTrimmedLeft (70));
+        const int bw = (w - 12) / 3;
+        loadButton.setBounds (x, 582, bw, 32);
+        chopButton.setBounds (x + bw + 6, 582, bw, 32);
+        clearButton.setBounds (x + 2 * (bw + 6), 582, w - 2 * (bw + 6), 32);
     }
 }

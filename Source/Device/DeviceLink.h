@@ -3,6 +3,7 @@
 #include <juce_audio_devices/juce_audio_devices.h>
 #include <array>
 #include <deque>
+#include <map>
 #include "Core/PadMap.h"
 
 namespace pm::ep { class EpFileClient; }
@@ -92,6 +93,8 @@ namespace pm
 
         /** Ostatnio odczytany plik projektu (TAR) i jego numer 1..9; zwraca licznik zmian (0 = jeszcze nic). */
         int getProjectTar (std::vector<uint8_t>& out, int& projectNumber) const;
+        /** Numer projektu z ostatniego odczytu (1..9, 0 = nie odczytano). */
+        int getProjectNumber() const { const juce::ScopedLock sl (lock); return projectTarNumber; }
         /** Odczyt pliku projektu przy najbliższym przebiegu sync (okno narzędzi). */
         void requestProjectRead() noexcept { projectReadWanted.store (true); }
         /** Urządzenie właśnie zagrało nutę (wątek audio). Podczas grania / nagrywania pattern na urządzeniu nie
@@ -113,6 +116,21 @@ namespace pm
         void runTask (const juce::String& label, Task task);
         bool hasTasks() const;
 
+        /** Sample w urządzeniu (wszystkie sloty 1..999, nie tylko wgrane z pluginu) - z listy plików przy włączonym sync. */
+        struct SoundStats
+        {
+            bool known = false;         // false = jeszcze nie odczytano (sync wyłączony / brak urządzenia)
+            int count = 0;              // zajęte sloty
+            int uploadSlotsUsed = 0;    // z tego w zakresie wgrywania pluginu 700-899
+            juce::int64 bytes = 0;      // suma rozmiarów plików sampli
+            juce::int64 capacity = 0;   // pojemność z metadanych /sounds ("max_capacity"; 64 MB albo 128 MB), 0 = nieznana
+            juce::int64 freeBytes = 0;  // wolne miejsce wg urządzenia ("free_space_in_bytes")
+            juce::Time readTime;
+        };
+        SoundStats getSoundStats() const { const juce::ScopedLock sl (lock); return soundStats; }
+        /** Odczyt listy sampli przy najbliższym przebiegu sync (np. po otwarciu zakładki DEVICE). */
+        void requestSoundList() noexcept { soundListWanted.store (true); }
+
         /** Model urządzenia -> bajt produktu SysEx (wątek wiadomości; działa od następnej ramki). */
         void setSysexProduct (uint8_t product);
 
@@ -125,6 +143,9 @@ namespace pm
         bool runNextTask();
         void storeProjectTar (int project, const std::vector<uint8_t>& tar);
         juce::Result writePadMeta (int projectFileId, int pad, int slot, const Job& job, size_t frames);
+        juce::Result refreshSounds();                                    // lista slotów -> soundIndex + soundStats
+        int findSoundByName (const std::string& name, int preferredSlot); // 0 = brak (dociąga brakujące nazwy)
+        bool fillSoundNames (int maxRequests);                           // false = błąd odczytu
         void poll();
         bool ensureOpen (const juce::String& deviceName);
         void closeClient();
@@ -149,6 +170,7 @@ namespace pm
         juce::String deviceInfo;
         std::vector<uint8_t> projectTar;
         int projectTarNumber = 0, projectTarVersion = 0;
+        SoundStats soundStats;
 
         // tylko wątek tła
         std::unique_ptr<class EpFileClientHolder> client;
@@ -160,6 +182,10 @@ namespace pm
         bool pausedForPlay = false;   // wątek urządzenia
         std::atomic<float> projectBpm { 0.0f };
         std::atomic<bool> projectReadWanted { false };
+        std::atomic<bool> soundListWanted { true };
+        struct SoundEntry { uint32_t size = 0; bool named = false; std::string name; };
+        std::map<int, SoundEntry> soundIndex;    // slot -> rozmiar i nazwa z metadanych (nazwy dociągane przy wgrywaniu)
+        double nextSoundListMs = 0.0;
         std::atomic<juce::uint32> lastDeviceActivityMs { 0 };
         std::atomic<bool> deviceTransportPlaying { false };
     };

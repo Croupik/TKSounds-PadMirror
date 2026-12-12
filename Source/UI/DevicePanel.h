@@ -14,6 +14,7 @@ namespace pm::ui
         /** Wołać z timera edytora (odświeża listę portów i komunikat). */
         void update();
 
+        void paint (juce::Graphics&) override;
         void resized() override;
 
         /** Podgląd MIDI z urządzenia (ostatnie komunikaty albo komunikat o wejściu). */
@@ -26,7 +27,7 @@ namespace pm::ui
         MidiBridge& bridge;
         juce::AudioProcessorValueTreeState& apvts;
 
-        juce::Label modeLabel, portLabel, channelLabel, status, midiIn;
+        juce::Label status, midiIn;   // poza oknem (tekst stanu czyta okno)
         juce::ComboBox mode, port, channel;
         juce::StringArray shownIds;
         juce::String shownSelection;

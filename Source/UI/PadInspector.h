@@ -39,6 +39,7 @@ namespace pm::ui
         void refresh();
 
         void paint (juce::Graphics&) override;
+        void paintOverChildren (juce::Graphics&) override;
         void resized() override;
 
     private:
@@ -50,10 +51,11 @@ namespace pm::ui
         DeviceLink& uploader;
         int pad = 0;
 
-        juce::Label title, sampleName;
+        juce::String sampleText, statusText;
+        bool sampleProblem = false, outFallback = false;
+        int statusTone = 0;
         juce::TextButton loadButton { "load" }, clearButton { "clear" };
         juce::Slider gain, pan, pitch;
-        juce::Label outHint, gainLabel, panLabel, pitchLabel, modeLabel, deviceLabel, uploadStatus, outLabel, charLabel;
         juce::TextButton oneShot { "one-shot" }, gate { "gate" };
         juce::ComboBox output;
         std::array<juce::TextButton, 4> character;

@@ -139,6 +139,35 @@ namespace
             return 0;
         }
 
+        if (mode == "ep-names")
+        {
+            // ep-names [nazwa]: nazwy wszystkich sampli (pomiar czasu) + sloty o tej samej nazwie (tylko odczyt)
+            std::vector<pm::ep::Node> sounds;
+            if (! check (ep.listSounds (sounds), "lista sampli"))
+                return 1;
+            const auto t0 = juce::Time::getMillisecondCounterHiRes();
+            std::map<juce::String, std::vector<int>> byName;
+            juce::int64 bytes = 0;
+            for (auto& n : sounds)
+            {
+                std::string json;
+                if (! check (ep.getMetadata (n.fid, "name", json), "nazwa " + juce::String (n.fid)))
+                    return 1;
+                byName[juce::String (pm::ep::jsonString (json, "name")).trim().toLowerCase()].push_back (n.fid);
+                bytes += n.size;
+            }
+            log ("  " + juce::String ((int) sounds.size()) + " sampli, " + juce::String ((double) bytes / 1048576.0, 1) + " MB, nazwy w "
+                 + juce::String ((juce::Time::getMillisecondCounterHiRes() - t0) / 1000.0, 1) + " s");
+            int dup = 0;
+            for (auto& [name, slots] : byName)
+                if (slots.size() > 1 && dup++ < 15)
+                    log ("  dubel: \"" + name + "\" w " + juce::String ((int) slots.size()) + " slotach, np. " + juce::String (slots[0]) + ", " + juce::String (slots[1]));
+            log ("  nazw powtorzonych: " + juce::String (dup));
+            if (arg (2).isNotEmpty())
+                log ("  \"" + arg (2) + "\": " + juce::String (byName.count (arg (2).trim().toLowerCase()) ? "jest" : "brak"));
+            return 0;
+        }
+
         if (mode == "ep-patterns")
         {
             // ep-patterns [folder]: patterny i sceny aktywnego projektu (+ zapis .mid do folderu)

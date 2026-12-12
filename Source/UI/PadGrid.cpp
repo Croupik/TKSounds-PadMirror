@@ -1,6 +1,7 @@
 #include "PadGrid.h"
 #include "MirrorLookAndFeel.h"
 #include "Sampler/SampleLibrary.h"
+#include "Sampler/SampleData.h"
 
 namespace pm::ui
 {
@@ -50,67 +51,95 @@ namespace pm::ui
         return true;
     }
 
+    void PadComponent::updatePeaks (int columns)
+    {
+        const auto* data = library != nullptr && content == Content::loaded ? library->getSample (pad) : nullptr;
+        if (data == peaksOf && (int) peaks.size() == columns)
+            return;
+        peaksOf = data;
+        peaks.assign ((size_t) juce::jmax (0, columns), 0.0f);
+        if (data == nullptr || data->original.getNumSamples() < 2 || columns <= 0)
+            return;
+
+        const auto& buf = data->original;
+        const int n = buf.getNumSamples();
+        float top = 0.0f;
+        for (int c = 0; c < columns; ++c)
+        {
+            const int i0 = (int) ((int64_t) n * c / columns);
+            const int i1 = juce::jmax (i0 + 1, (int) ((int64_t) n * (c + 1) / columns));
+            float m = 0.0f;
+            for (int ch = 0; ch < buf.getNumChannels(); ++ch)
+                m = juce::jmax (m, buf.getMagnitude (ch, i0, i1 - i0));
+            peaks[(size_t) c] = m;
+            top = juce::jmax (top, m);
+        }
+        if (top > 0.0f)
+            for (auto& p : peaks)
+                p /= top;
+    }
+
     void PadComponent::paint (juce::Graphics& g)
     {
-        const auto& colours = themeOf (*this);
-        auto r = getLocalBounds().toFloat().reduced (1.0f);
-        const float corner = r.getWidth() * 0.06f;
+        // makieta: pad z promieniem 8, margines 10 / 12; u góry nazwa sampla i nuta (11 px), w środku przebieg
+        // (słupki 2 px co 4 px, 22 px), na dole etykieta (24 px / 600) i wyjście (11 px). Wybrany = obwódka 3 px.
+        const auto& c = themeOf (*this);
+        const auto outer = getLocalBounds().toFloat();
+        const auto r = outer.reduced ((float) PadGrid::outline);
+        const bool empty = content == Content::empty;
 
-        // korpus: ciemnoszary, przy nucie przechodzi w pomarańcz (bez gradientu - jeden płaski kolor)
-        g.setColour (colours.pad.interpolatedWith (colours.orange, juce::jlimit (0.0f, 1.0f, pressed ? 1.0f : flash)));
-        g.fillRoundedRectangle (r, corner);
-        g.setColour (colours.bodyDark);
-        g.drawRoundedRectangle (r, corner, 1.0f);
-
-        if (selected)
+        if (selected || dragOver)
         {
-            g.setColour (colours.padEdge);
-            g.drawRoundedRectangle (r.reduced (1.5f), corner, 2.0f);
+            g.setColour (dragOver ? c.orangeLight : c.padEdge);
+            g.fillRoundedRectangle (outer, 11.0f);
         }
 
-        if (dragOver)
-        {
-            g.setColour (colours.orange);
-            g.drawRoundedRectangle (r.reduced (2.5f), corner, 3.5f);
-        }
+        const float lit = juce::jlimit (0.0f, 1.0f, pressed ? 1.0f : flash);
+        g.setColour ((empty ? c.padEmpty : c.pad).interpolatedWith (c.orange, lit));
+        g.fillRoundedRectangle (r, 8.0f);
 
-        const bool lit = flash > 0.35f || pressed;
-        const float unit = r.getWidth() / 100.0f;
-        auto inner = r.reduced (unit * 8.0f);
+        const float x = r.getX() + 12.0f, w = r.getWidth() - 24.0f;
+        const auto soft = lit > 0.35f ? c.white : c.padText;
 
-        // etykieta pada: duża, jak nadruk na klawiszu
-        g.setColour (lit ? colours.white : colours.padText);
-        g.setFont (mono (unit * (indexInGroup (pad) == 2 ? 13.0f : 20.0f), true));
-        g.drawText (padLabel (indexInGroup (pad)), inner.removeFromBottom (unit * 22.0f), juce::Justification::bottomLeft, false);
-
-        // numer nuty
-        g.setFont (mono (unit * 10.0f));
-        g.drawText (juce::String (noteForPad (pad)), inner.withTrimmedTop (inner.getHeight() - unit * 12.0f),
-                    juce::Justification::bottomRight, false);
-
-        // nazwa sampla / stan
-        auto top = inner.removeFromTop (unit * 30.0f);
         juce::String text;
         switch (content)
         {
             case Content::empty:   text = juce::String::fromUTF8 ("—"); break;
             case Content::loading: text = "..."; break;
-            case Content::loaded:  text = name.toLowerCase(); break;
+            case Content::loaded:  text = name.upToLastOccurrenceOf (".", false, false).toLowerCase(); break;
             case Content::missing: text = "missing: " + name.toLowerCase(); break;
-            case Content::error:   text = juce::String::fromUTF8 ("error: ") + name.toLowerCase(); break;
+            case Content::error:   text = "error: " + name.toLowerCase(); break;
+        }
+        if (text.isEmpty())
+            text = name.toLowerCase();
+
+        const juce::String note (noteForPad (pad));
+        const auto small = font (11.0f);
+        const float noteW = textWidth (small, note);
+        draw::text (g, text, { x, r.getY() + 10.0f, w - noteW - 8.0f, 14.0f }, 11.0f, 400,
+                    content == Content::missing || content == Content::error ? c.orangeLight : soft);
+        draw::text (g, note, { x, r.getY() + 10.0f, w, 14.0f }, 11.0f, 400, soft, juce::Justification::centredRight);
+
+        // przebieg: słupki 2 px co 4 px
+        const juce::Rectangle<float> wave (x, r.getY() + 46.0f, w, 22.0f);
+        if (! empty)
+        {
+            const int columns = (int) ((wave.getWidth() + 2.0f) / 4.0f);
+            updatePeaks (columns);
+            g.setColour (lit > 0.35f ? c.white.withAlpha (0.8f) : c.wave);
+            for (int i = 0; i < columns; ++i)
+            {
+                const float v = peaks.empty() ? 1.0f : peaks[(size_t) i];
+                const float h = juce::jmax (2.0f, std::round (v * wave.getHeight()));
+                g.fillRect (wave.getX() + (float) i * 4.0f, wave.getCentreY() - h * 0.5f, 2.0f, h);
+            }
         }
 
-        g.setColour (content == Content::missing || content == Content::error ? (lit ? colours.white : colours.orange)
-                                                                               : (lit ? colours.white : colours.padInk));
-        g.setFont (mono (unit * 10.5f));
-        g.drawFittedText (text, top.toNearestInt(), juce::Justification::topLeft, 2, 0.8f);
-
-        // wyjście - drobny nadruk
-        const juce::String tags = bus == 0 ? "main" : "out " + juce::String (bus);
-
-        g.setColour (lit ? colours.white : colours.padText);
-        g.setFont (mono (unit * 9.0f));
-        g.drawText (tags, inner.removeFromTop (unit * 14.0f), juce::Justification::topLeft, false);
+        draw::text (g, padLabel (indexInGroup (pad)), { x, r.getY() + 90.0f, w, 38.0f }, 24.0f, 600,
+                    lit > 0.35f ? c.white : c.padInk, juce::Justification::bottomLeft);
+        if (! empty)
+            draw::text (g, bus == 0 ? juce::String ("main") : "out " + juce::String (bus), { x, r.getY() + 114.0f, w, 14.0f },
+                        11.0f, 400, soft, juce::Justification::centredRight);
     }
 
     void PadComponent::mouseDown (const juce::MouseEvent& e)
@@ -148,7 +177,7 @@ namespace pm::ui
     bool PadComponent::isInterestedInFileDrag (const juce::StringArray& files)
     {
         for (auto& f : files)
-            if (SampleLibrary::isSupportedFile (f))
+            if (SampleLibrary::isSupportedFile (f) || juce::File (f).isDirectory())
                 return true;
         return false;
     }
@@ -169,6 +198,20 @@ namespace pm::ui
     {
         dragOver = false;
         repaint();
+
+        // folder albo kilka plików: rozkład na całą grupę (kit)
+        int audio = 0;
+        bool folder = false;
+        for (auto& f : files)
+        {
+            folder = folder || juce::File (f).isDirectory();
+            audio += SampleLibrary::isSupportedFile (f) ? 1 : 0;
+        }
+        if ((folder || audio > 1) && onFilesDropped)
+        {
+            onFilesDropped (pad, files);
+            return;
+        }
 
         for (auto& f : files)
         {
@@ -206,17 +249,17 @@ namespace pm::ui
 
     void PadGrid::resized()
     {
-        const float gap = (float) getWidth() * 0.035f;
-        const float cell = juce::jmin (((float) getWidth() - gap * (gridColumns - 1)) / gridColumns,
-                                       ((float) getHeight() - gap * (gridRows - 1)) / gridRows);
-        const float ox = ((float) getWidth() - (cell * gridColumns + gap * (gridColumns - 1))) * 0.5f;
-        const float oy = ((float) getHeight() - (cell * gridRows + gap * (gridRows - 1))) * 0.5f;
+        // makieta: 3 x 4, odstęp 10 px, pady wypełniają pole (nie muszą być kwadratowe)
+        const auto area = getLocalBounds().toFloat().reduced ((float) outline);
+        const float gap = 10.0f;
+        const float w = (area.getWidth() - gap * (gridColumns - 1)) / gridColumns;
+        const float h = (area.getHeight() - gap * (gridRows - 1)) / gridRows;
 
         for (int i = 0; i < padsPerGroup; ++i)
         {
             const int row = gridRowOfIndex (i), col = gridColumnOfIndex (i);
-            pads[(size_t) i].setBounds (juce::Rectangle<float> (ox + (float) col * (cell + gap), oy + (float) row * (cell + gap),
-                                                                cell, cell).toNearestInt());
+            const juce::Rectangle<float> cell (area.getX() + (float) col * (w + gap), area.getY() + (float) row * (h + gap), w, h);
+            pads[(size_t) i].setBounds (cell.expanded ((float) outline).getSmallestIntegerContainer());
         }
     }
 }

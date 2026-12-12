@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <string>
@@ -31,7 +32,8 @@ namespace pm::ep
     // --- patterny --------------------------------------------------------------------------------------
     constexpr int ticksPerQuarter = 96;
     constexpr int ticksPerBar = 384;
-    constexpr size_t eventBytes = 7;     // zdarzenie patternu (OS 2.6.1)
+    constexpr size_t eventBytes = 7;     // nuta w patternie (OS 2.6.1)
+    constexpr size_t automationEventBytes = 6;   // ruch fadera w patternie (OS 2.6.1, zrzut z urządzenia)
     constexpr int patternNoteUnison = 60;
 
     struct PatternEvent
@@ -80,7 +82,17 @@ namespace pm::ep
     bool parseScenes (const std::vector<uint8_t>& data, Song& out);
 
     // --- eksport MIDI ----------------------------------------------------------------------------------
-    /** Plik MIDI (typ 0, 96 PPQN) z nut patternów (automatyka pominięta). Nuta pada = 36 + pad (jak urządzenie). */
+    // Automatyka faderów (zdarzenie typu 1, na grupę, zatrzaskowa: wartość trzyma do następnego zdarzenia tego parametru).
+    // W MIDI: CC 102..113 = parametr 0..11 (LVL PTC TIM LPF HPF FX ATK REL PAN TUNE VEL MOD), kanał 1..4 = grupa A..D,
+    // wartość 0..32767 <-> CC 0..127. Urządzenie zapisuje ją co 6 ticków; nie ma CC, które by ją nagrywało na żywo.
+    constexpr int numFaderParams = 12;
+    constexpr int faderFirstCc = 102;
+    constexpr int automationStepTicks = 6;
+    const char* faderParamName (int param) noexcept;
+    inline int faderValueToCc (int value) noexcept   { return std::clamp ((value * 127 + 16383) / 32767, 0, 127); }
+    inline int faderCcToValue (int cc) noexcept      { return std::clamp ((cc * 32767 + 63) / 127, 0, 32767); }
+
+    /** Plik MIDI (typ 0, 96 PPQN) z nut patternów i automatyki faderów (CC, zob. wyżej). Nuta pada = 36 + pad (jak urządzenie). */
     std::vector<uint8_t> patternsToMidi (const std::vector<const Pattern*>& patterns, int lengthTicks, float bpm,
                                          const std::string& trackName);
 
