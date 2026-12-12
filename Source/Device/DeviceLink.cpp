@@ -2,6 +2,7 @@
 #include "EpFileClient.h"
 #include "EpAudio.h"
 #include <set>
+#include <limits>
 
 namespace pm
 {
@@ -22,6 +23,7 @@ namespace pm
 
         constexpr double pollIntervalMs = 2000.0;
         constexpr double retryIntervalMs = 5000.0;
+        constexpr double soundListIntervalMs = 60000.0;   // lista sampli w urządzeniu (zajęte sloty / pamięć)
         constexpr juce::uint32 deviceQuietMs = 3000;   // po stopie (DAW / urządzenia) albo ostatniej nucie z urządzenia sync wraca po tym czasie
         // Cały plik projektu (tempo, patterny) czytany tylko na żądanie: częsty odczyt dużego projektu zamraża urządzenie.
     }
@@ -116,6 +118,8 @@ namespace pm
             syncDeviceName = deviceName;
             status.syncText = enabled ? juce::String ("sync: start...") : juce::String();
             status.syncError = false;
+            if (! enabled)
+                soundStats = {};
         }
         wake.signal();
     }
@@ -470,53 +474,63 @@ namespace pm
         if (! ensureOpen (job.deviceName))
             return fail (juce::String::fromUTF8 ("cannot connect to device (usb midi)"));
 
-        // slot (tylko 700-899): poprzedni slot tego pada, jeśli wciąż ma ten sam sampel (ta sama nazwa), inaczej pierwszy wolny
+        // Najpierw sampel o tej samej nazwie, który już jest w urządzeniu (dowolny slot 1..999) - bez duplikatów.
+        // Inaczej slot 700-899: poprzedni slot tego pada, jeśli jest wolny, albo pierwszy wolny.
         const std::string sampleName = ep::sanitizeName (job.file.getFileNameWithoutExtension().toStdString());
-        std::vector<ep::Node> sounds;
-        auto r = ep.listSounds (sounds);
+        auto r = refreshSounds();
         if (r.failed())
             return fail (r.getErrorMessage());
 
-        std::set<int> used;
-        for (auto& n : sounds)
-            used.insert (n.fid);
+        setStatus (juce::String::fromUTF8 ("checking samples on device..."), false, job.pad);
+        int slot = findSoundByName (sampleName, job.preferredSlot);
+        const bool reused = slot > 0;
+        size_t frames = pcm.size() / 2;
 
-        int slot = 0;
-        if (job.preferredSlot >= firstUploadSlot && job.preferredSlot <= lastUploadSlot)
+        if (reused)
         {
-            if (used.count (job.preferredSlot) == 0)
+            std::string meta;
+            if (ep.getMetadata (slot, "channels", meta).wasOk())
+                frames = (size_t) soundIndex[slot].size / ((size_t) juce::jlimit (1, 2, (int) ep::jsonNumber (meta, "channels", 1)) * 2);
+        }
+        else
+        {
+            if (job.preferredSlot >= firstUploadSlot && job.preferredSlot <= lastUploadSlot && soundIndex.count (job.preferredSlot) == 0)
                 slot = job.preferredSlot;
-            else
+
+            for (int s = firstUploadSlot; slot == 0 && s <= lastUploadSlot; ++s)
+                if (soundIndex.count (s) == 0)
+                    slot = s;
+
+            if (slot == 0)
+                return fail ("no free slot on device (" + juce::String (firstUploadSlot) + "-" + juce::String (lastUploadSlot) + ")");
+
+            setStatus (juce::String::fromUTF8 ("sending to slot ") + juce::String (slot) + "...", false, job.pad);
+            r = ep.writeSound (slot, pcm, sampleName, [this] (float f)
             {
-                std::string json;
-                if (ep.getMetadata (job.preferredSlot, "name", json).wasOk()
-                    && json.find ("\"" + sampleName + "\"") != std::string::npos)
-                    slot = job.preferredSlot;
+                const juce::ScopedLock sl (lock);
+                status.progress = f;
+            });
+            if (r.failed())
+            {
+                soundListWanted.store (true);
+                return fail (r.getErrorMessage());
+            }
+
+            soundIndex[slot] = { (uint32_t) pcm.size(), true, sampleName };
+            {
+                const juce::ScopedLock sl (lock);
+                soundStats.count = (int) soundIndex.size();
+                soundStats.bytes += (juce::int64) pcm.size();
+                ++soundStats.uploadSlotsUsed;
             }
         }
-
-        for (int s = firstUploadSlot; slot == 0 && s <= lastUploadSlot; ++s)
-            if (used.count (s) == 0)
-                slot = s;
-
-        if (slot == 0)
-            return fail ("no free slot on device (" + juce::String (firstUploadSlot) + "-" + juce::String (lastUploadSlot) + ")");
-
-        setStatus (juce::String::fromUTF8 ("sending to slot ") + juce::String (slot) + "...", false, job.pad);
-        r = ep.writeSound (slot, pcm, sampleName, [this] (float f)
-        {
-            const juce::ScopedLock sl (lock);
-            status.progress = f;
-        });
-        if (r.failed())
-            return fail (r.getErrorMessage());
 
         int projectFileId = 0;
         r = ep.activeProjectFid (projectFileId);
         if (r.wasOk())
             r = ep.assignPad (projectFileId, job.pad, slot);
         if (r.wasOk())
-            r = writePadMeta (projectFileId, job.pad, slot, job, pcm.size() / 2);
+            r = writePadMeta (projectFileId, job.pad, slot, job, frames);
         if (r.failed())
             return fail (juce::String::fromUTF8 ("sample in slot ") + juce::String (slot)
                          + juce::String::fromUTF8 (", but not assigned to pad: ") + r.getErrorMessage());
@@ -536,9 +550,86 @@ namespace pm
         }
 
         setStatus ("pad " + name + juce::String::fromUTF8 (" <- slot ") + juce::String (slot)
+                       + (reused ? juce::String (" (already on device)") : juce::String())
                        + " (project " + juce::String ((projectFileId - 3000) / 1000 + 1) + ")",
                    false, job.pad);
         return true;
+    }
+
+    //==============================================================================================
+    juce::Result DeviceLink::refreshSounds()
+    {
+        std::vector<ep::Node> sounds;
+        auto r = client->client.listSounds (sounds);
+        if (r.failed())
+            return r;
+
+        std::map<int, SoundEntry> fresh;
+        SoundStats stats;
+        stats.known = true;
+        stats.readTime = juce::Time::getCurrentTime();
+        for (auto& n : sounds)
+        {
+            if (n.fid < minDeviceSlot || n.fid > maxDeviceSlot)
+                continue;
+            auto e = soundIndex.find (n.fid);
+            fresh[n.fid] = (e != soundIndex.end() && e->second.size == n.size) ? e->second : SoundEntry { n.size, false, {} };
+            ++stats.count;
+            stats.bytes += (juce::int64) n.size;
+            if (n.fid >= firstUploadSlot && n.fid <= lastUploadSlot)
+                ++stats.uploadSlotsUsed;
+        }
+        // pojemność i wolne miejsce podaje samo urządzenie (EP-133: wersje 64 MB i 128 MB)
+        std::string info;
+        if (client->client.getMetadata (ep::soundsNode, {}, info).wasOk())
+        {
+            stats.capacity = (juce::int64) ep::jsonDouble (info, "max_capacity", 0.0);
+            stats.freeBytes = (juce::int64) ep::jsonDouble (info, "free_space_in_bytes", 0.0);
+        }
+
+        soundIndex = std::move (fresh);
+        nextSoundListMs = juce::Time::getMillisecondCounterHiRes() + soundListIntervalMs;
+
+        const juce::ScopedLock sl (lock);
+        soundStats = stats;
+        return juce::Result::ok();
+    }
+
+    bool DeviceLink::fillSoundNames (int maxRequests)
+    {
+        // nazwy z metadanych - tylko slotów, których jeszcze nie znamy (raz na sesję, potem z pamięci)
+        auto& ep = client->client;
+        for (auto& [slot, e] : soundIndex)
+        {
+            if (e.named)
+                continue;
+            if (maxRequests-- <= 0 || threadShouldExit())
+                return true;
+            std::string json;
+            if (ep.getMetadata (slot, "name", json).failed())
+                return false;
+            e.name = ep::jsonString (json, "name");
+            e.named = true;
+        }
+        return true;
+    }
+
+    int DeviceLink::findSoundByName (const std::string& name, int preferredSlot)
+    {
+        if (name.empty())
+            return 0;
+        const auto wanted = juce::String (name).trim();
+
+        auto matches = [&] (const SoundEntry& e) { return e.named && juce::String (e.name).trim().equalsIgnoreCase (wanted); };
+
+        fillSoundNames (std::numeric_limits<int>::max());   // przy błędzie nie zgadujemy - sampel zostanie wgrany jako nowy
+
+        if (auto e = soundIndex.find (preferredSlot); e != soundIndex.end() && matches (e->second))
+            return preferredSlot;
+        for (auto& [slot, e] : soundIndex)
+            if (matches (e))
+                return slot;
+        return 0;
     }
 
     //==============================================================================================
@@ -560,6 +651,7 @@ namespace pm
         if (restart)
         {
             lastProject = 0;
+            soundIndex.clear();
             for (auto& j : lastJson) j.clear();
             for (auto& f : lastFile) f.clear();
             lastSlot = mirrorSlots;
@@ -692,6 +784,16 @@ namespace pm
             const juce::ScopedLock sl (lock);
             pulled.push_back (pl);
         }
+
+        // lista sampli (wszystkie sloty): przy pierwszym przebiegu, na żądanie i co minutę
+        if (firstPass || soundListWanted.exchange (false) || juce::Time::getMillisecondCounterHiRes() >= nextSoundListMs)
+        {
+            r = refreshSounds();
+            if (r.failed())
+                return failed ("sync: " + r.getErrorMessage());
+        }
+        if (! fillSoundNames (24))   // nazwy sampli w tle, po kawałku (pierwsze wgranie nie czeka na wszystkie)
+            return failed (juce::String::fromUTF8 ("sync: cannot read sample names"));
 
         // tempo projektu: plik "settings" w pliku projektu. Plik zawsze czytany do końca - przerwany odczyt
         // zawiesza urządzenie przy następnym otwarciu (err 8200 do restartu, OS 2.6.1).

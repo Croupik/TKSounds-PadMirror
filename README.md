@@ -3,7 +3,7 @@
 *English | [Polski](README.pl.md)*
 
 A VST3 instrument (plus AU on macOS) for the Teenage Engineering EP-series samplers: EP-133 K.O. II, EP-40 riddim
-and EP-1320 medieval (choose the model at the top of the window; the window takes the colours of that model).
+and EP-1320 medieval (choose the model in *settings › device model*; the window takes the colours of that model).
 It does two things at once:
 
 1. **Control**: notes, CC, MIDI clock and start/stop go from the DAW track to the device; the device pads and
@@ -17,9 +17,28 @@ On top of that it can exchange samples with the device over USB (experimental):
   to the same pad, a sound you assign to a pad on the device shows up in the plugin, and a pad cleared in the plugin
   becomes empty on the device,
 - **trim / chop**: start / end markers on the pad's waveform, and cutting a long sample into slices on the following pads.
+- **kits**: a folder of samples onto a group in one drop, kits saved and loaded per group, with preview.
 
 The plugin also works without the device connected (mirror only). The interface is PadMirror's own design, with no
 logos or names of the device maker.
+
+## The window
+
+![pads tab](docs/ui/padmirror_pads.png)
+
+The window works like an app: a header with the device status (model, project, tempo, sync), tabs on the left and a bottom
+bar with the most used switches (clock, multi-out, monitor device, mirror delay / level, voices, sync status).
+
+| Tab | What is there |
+|---|---|
+| **pads** | pixel display (pad, sample, tempo, fader), the pad gain / pitch knobs, the group fader, 12 pads of the group (a-d, m / s = mute / solo), the selected pad's settings (trim, gain, pan, pitch, one-shot / gate, output, character) |
+| **kits** | saved kits with search, preview of a kit's pads, drop zone for a folder of samples, save / load |
+| **patterns** | patterns of the active device project as MIDI (drag a row into the DAW), song, MIDI file -> new pattern |
+| **device** | projects P1-P9, backup, sample memory of the device, device info, tempo sync, the last MIDI from the device |
+| **settings** | MIDI (out, channel, port, model), sync, mirror, clock, folders, window (size, theme, start tab, help) |
+
+Screenshots of every tab: [`docs/ui`](docs/ui). The font is IBM Plex Mono, built into the plugin.
+The **?** button in the header opens the in-window guide, and most controls have tooltips.
 
 ## Supported devices
 
@@ -94,12 +113,12 @@ CC messages are passed from the track to the device (e.g. 1 vibrato, 64 sustain)
 
 ### MIDI output to the device
 
-Plugin window, *device* section, **midi out** field:
+Plugin window, *settings* tab, *midi* card, **midi out** field:
 
 - **port** (recommended): the plugin opens the device's USB MIDI port itself. The *port* list has an *auto* entry
   (detection by name). On Windows a MIDI port can usually be opened by one program only, so disable that port
   as an output in FL Studio: *Options › MIDI settings › Output*, select the device and make sure it is **not** enabled.
-  When the port is busy, the display shows `DEV: PORT BUSY!` and the panel explains what to do.
+  When the port is busy, the header shows `port busy` (close the port in the other program).
 - **host**: MIDI goes from the plugin to FL Studio (choose the port in FL: *Options › MIDI settings › Output*
   and the port number in the plugin wrapper settings). Note: the VST3 format does not carry clock messages,
   so in this mode **clock does not work**; notes and CC do.
@@ -166,6 +185,7 @@ sound knobs or the record button, so no plugin can read those.
 USB audio input; `clock`: start + 4 s of clock; `pad <note>`: one hit + measurement.
 SysEx (sample transfer): `ep-info` (read only: active project, used slots), `ep-meta <fid>`,
 `ep-upload <wav|tone> <slot>` (free slots only), `ep-assign <pad 0–47> <slot>`, `ep-play <slot>`,
+`ep-names [name]` (read only: names of all samples, time, duplicate names),
 `ep-pad <file.wav> <pad>` (the full plugin path with a test tone), `ep-delete-test <slot> [name]` (deletes only a test tone
 or a slot with the given name), `ep-pads` (slots of the 48 pads in the active project), `ep-get <slot> <file.wav>` (download
 a sample), `ep-unnamed` (slots without a name), `ep-events <s>` (listen for events).
@@ -195,14 +215,21 @@ from both sources and move the slider until the transients line up (the delay is
 **monitor device** mutes the mirror (control only), handy for comparing with the original.
 **m / s** under the groups are group mute / solo in the mirror.
 
-### Gain / pitch knobs
+### X / Y knobs and the group fader
 
-The two big knobs on the left are **gain** and **pitch** (semitones) of the selected pad in the mirror, the same values as
-the sliders in the *pad* section (double-click = 0). They are pad settings (saved in the session), not automation parameters.
-The device knobs send no MIDI, so they cannot be read; if a pad should sound as on the device, set it the same way.
+The two knobs (*pads* tab, **x / y**) are **gain** and **pitch** (semitones) of the selected pad in the mirror, the same values
+as the sliders in the pad settings on the right (double-click = 0). They are pad settings (saved in the session), not automation
+parameters. The device knobs send no MIDI, so they cannot be read; if a pad should sound as on the device, set it the same way.
 
-The **device** panel has an `in:` line with the last messages from the device (e.g. `note 036 v100 ch01`). If the device
-input is taken by the DAW, the panel tells you to disable the device input in the DAW's MIDI settings.
+The **fader** under them is the group fader of the current group (like FADER + pad on the device). In **auto** mode it follows
+the parameter that moves in the pattern (fader moves from a clip played back through PadMirror, CC 102-113): the name above
+the grid shows which one. Click a parameter in the grid (lvl, ptc, lpf, hpf, atk, rel, pan, tune, vel) to pick it by hand
+(**fixed**; click *auto* to go back) and drag the fader while playing pads; the mirror sound changes at once. Double-click
+= off (the pad's own setting). tim, fx and mod have no counterpart in the mirror (dashed). *reset group X faders* turns all of
+the group's faders off. The device fader sends no MIDI, so the device itself does not follow.
+
+The *device* tab has a box with the last messages from the device (e.g. `in: note 036 v100 ch01`), and the sidebar shows the
+last one too. If the device input is taken by the DAW, a message tells you to disable the device input in the DAW's MIDI settings.
 
 ## Device settings
 
@@ -232,9 +259,28 @@ Since firmware 2.5 the device works as a class-compliant USB audio interface (st
 - The session state stores file paths and all settings. A missing file does not break the session:
   the pad shows `missing: …` and the path stays saved.
 
+## Kits
+
+- **A folder onto a pad** (or several files at once) fills the pad's whole group: files named kick / bd → `.`,
+  snare / sd → `0`, clap → `enter`, closed hat / hh / ch → `1`, open hat / oh → `2`; the rest go to the other pads
+  in the order 7 8 9 / 4 5 6 / 1 2 3 / . 0 enter (like chop), sorted by name. More than 12 files continue in the next
+  groups (each subfolder starts a new group - a folder of kits fills a, b, c ...), up to group d. If there are more
+  samples than pads from that group to d (4 x 12 in total), a window with checkboxes lets you pick the ones to load;
+  fewer than the pads they reach = a note saying how many pads were not filled.
+  Pads the files do not reach keep their samples. With sync on, the samples go to the device like any loaded file.
+- **kits** tab: saved kits on the left (with search); click a pad of a kit to listen to it (main output, click it again to stop),
+  double-click a kit or *load kit -> group X* to load it into the group shown in the window (the whole group is replaced:
+  pads without a sample in the kit are cleared). *save group X as kit* copies the group's samples and pad settings
+  (gain, pan, pitch, play mode, output, character, trim, attack / release / choke) into a kit; the same name replaces the kit.
+  *folder -> group X* does the same as dropping a folder; you can also drop a folder on the drop zone under the pads.
+- **Whole set**: tick *all 4 groups* before *save* to store every pad of groups a-d as one kit (marked `all` in the list,
+  files named `a01 …` … `d12 …`; the a / b / c / d buttons switch the preview). Loading such a kit replaces all 4 groups.
+- Kits are folders in `%APPDATA%\TKSounds\PadMirror\Kits` (kit.xml + copies of the samples) – copy them to another
+  computer or share them as they are. Device slots are not stored: a loaded kit goes to new slots (700–899).
+
 ## Sync with the device: sync with <model> (experimental)
 
-One switch, **sync with <model>** (bottom bar, on by default), works in both directions. Device -> plugin: every ~2 s (paused from play to stop, on the device or in the DAW) the plugin reads, over SysEx, the assignments of the
+One switch, **sync with ep** (*settings* tab, on by default), works in both directions. Device -> plugin: every ~2 s (paused from play to stop, on the device or in the DAW) the plugin reads, over SysEx, the assignments of the
 48 pads in the device's **active project** (about 0.3 s for all of them). When you assign a different sound to a pad on the
 device or change its settings, the mirror updates by itself:
 
@@ -252,55 +298,66 @@ Plugin -> device: a file loaded onto a pad (drag and drop, *load*, chop) is uplo
 changed on the waveform is sent as the pad's start / end, and a pad cleared with *clear* becomes empty on the device
 (only the pad assignment is removed; the sound stays in the device library). Gain, pitch and pan changed in the window go to the same device pad
 once the value has been stable for ~0.4 s (only for pads with a device slot and a loaded sample; not while the device or the DAW plays),
-and changes made on the device (e.g. the X / Y knobs) come back to the plugin with the next read. Next to the switch: the project and the number of pads
-with sound, or an error (e.g. no device, retried every 5 s). Turn sync off while you use the browser sample tool
+and changes made on the device (e.g. the X / Y knobs) come back to the plugin with the next read. The bottom bar shows the sync state
+(the project and the number of pads with sound, or an error, e.g. no device, retried every 5 s). Turn sync off while you use the browser sample tool
 (the device handles one such session at a time). Envelope (attack / release) and mute groups are read into the mirror (approximate); not synced: time stretch,
 loops, effects.
 
-## Device tools (sync on)
+## Patterns and device tabs (sync on)
 
-The **device tools** button in the header opens a window that works over the same SysEx link as sync:
+The **patterns** and **device** tabs work over the same SysEx link as sync:
 
-- **Projects p1-p9** - makes the project active on the device.
-- **Patterns -> MIDI** - every pattern of the active project (and the song built from the scenes) as a row;
-  drag a row into the DAW to get a `.mid` file (96 PPQN, project tempo, notes 36-83 = pads, like the MIDI map).
+- **Projects P1-P9** (*device*) - makes the project active on the device (*active* = the current one).
+- **Sample memory** (*device*) - how much of the device memory is used, with the capacity the device reports itself
+  (EP-133: 64 MB or 128 MB version), the number of samples in all slots 1-999 and how many of the plugin's slots 700-899 are taken.
+  Read when sync starts, when you open the tab and every minute.
+- **Patterns -> MIDI** (*patterns*) - every pattern of the active project (and the song built from the scenes) as a row
+  (bars, notes, fader steps, pads); drag a row (or the song bar) into the DAW to get a `.mid` file
+  (96 PPQN, project tempo, notes 36-83 = pads, like the MIDI map); double-click = show the file. *read from device* reads them again.
   Files are kept in `%APPDATA%\TKSounds\PadMirror\Patterns`.
-- **MIDI file -> new pattern (experimental)** - drop a `.mid` on the window: notes 36-83 become a new pattern
-  (first free number) in every group that has notes. The whole project file is rewritten on the device,
+  **Fader moves** recorded in a pattern (they belong to the whole group) come as CC: **CC 102-113** = LVL, PTC, TIM, LPF,
+  HPF, FX, ATK, REL, PAN, TUNE, VEL, MOD, on **MIDI channel 1-4 = group A-D**, value 0-32767 -> 0-127.
+  The plugin's mirror sound follows them when the clip plays back through PadMirror: LVL, PTC, TUNE, PAN, LPF, HPF (12 dB filters),
+  ATK / REL (new notes) and VEL (fixed velocity); TIM, FX and MOD have no counterpart in the mirror. CC 121 resets the group's faders.
+- **MIDI file -> new pattern (experimental)** (*patterns*) - drop a `.mid` on the drop zone (or click it to pick a file): notes 36-83 become a new pattern
+  (first free number) in every group that has notes; CC 102-113 on channels 1-4 become fader moves of that group
+  (one step per 6 ticks, as the device records them; thinned if the pattern would exceed 255 events). The whole project file is rewritten on the device,
   so back the project up first.
-- **Backup** - all project files (`.tar`) and optionally every sample (WAV + JSON) to
-  `Documents\TKSounds PadMirror Backups\<date>`.
+- **Backup** (*device*) - all project files (`.tar`) (*back up all projects*) and optionally every sample (WAV + JSON,
+  *back up + samples*) to `Documents\TKSounds PadMirror Backups\<date>`; the card shows the last backup.
+- **Tempo** (*device*) - *sync tempo* (see "Device tempo") and who leads the clock (*ep leads* / *daw leads*).
 
-The display shows the model and OS version (`dev: ep-133 os 2.6.1`), a pad hit on the device is selected in the
+The *device* tab shows the model, OS version, MIDI ports, clock and sync state. A pad hit on the device is selected in the
 window while the DAW is stopped, and the mirror plays the pad's attack / release / choke group from the device
 (times are approximate; the device's time-stretch is not reproduced).
 
 ## Sending samples to the device (experimental)
 
-**send to <model>** in the *pad* section (or right-click a pad: *send to <model>*, *send all loaded pads to <model>*)
-uploads the pad's file to the device and assigns it to **the same pad in the device's active project**, so the mirror
+Right-click a pad: *send to <model>* / *send all loaded pads to <model>* uploads the pad's file to the device and assigns it to **the same pad in the device's active project**, so the mirror
 and the device play the same sample.
 
 With **sync with <model>** on, every file loaded onto a pad in the window (drag and drop, *load*, chop) goes to the device
 by itself. Not sent: pads restored when a session opens, samples downloaded from the device (sync), and files that failed
 to load. Several files at once go into a queue.
 
-**Trim and chop.** The waveform in the *pad* section has start / end markers (drag; double-click = whole sample); the mirror
+**Trim and chop.** The waveform in the pad settings has start / end markers (drag; double-click = whole sample); the mirror
 plays only that part and the device pad gets the same start / end. **chop** cuts the marked part into up to 12 slices (at the hits or
 into equal parts). The first slice stays on this pad, the others go to **free (empty) pads**: first in the same group, then
 in the next groups (7 8 9 / 4 5 6 / 1 2 3 / . 0 enter). Pads with a sample are never overwritten; if there are not enough
 free pads, the sample is cut into fewer slices so nothing is lost. The slices are saved as WAV files in
 `%APPDATA%\TKSounds\PadMirror\Chops`.
 
-- Samples go only to slots **700–899** (the first free one; a pad sent again reuses its slot if it still holds the same sample),
+- **No duplicates**: before uploading, the plugin reads the names of all samples on the device (all slots 1-999; about 4 s for
+  400 samples the first time, then kept in memory). If a sample with the same name (case ignored) is already there, the pad
+  gets that slot and nothing is uploaded again.
+- New samples go only to slots **700–899** (the pad's previous slot if it is free, otherwise the first free one),
   so the rest of the device library is never touched.
 - The file is converted to mono 46 875 Hz 16 bit (the device stores samples in this format anyway), max. 120 s.
 - Sample name on the device: max. 16 characters (OS 2.6 rejects longer ones with "invalid length"); `_` / `-` become spaces,
   and short all-caps pack prefixes (e.g. "TRKTRN_MMV_" from Splice) are dropped. If the name is still rejected,
   the sample is named "slot N" and is assigned to the pad anyway.
-  Sending takes about 3 s per 1 s of audio; progress and result are shown under the button.
-- Slot: the first free one (1–999). Sending a pad again overwrites only its previous slot, and only if that slot still
-  holds a sample with the same name; the plugin never overwrites other samples and never deletes anything.
+  Sending takes about 3 s per 1 s of audio; progress and result are shown at the bottom of the pad settings.
+- The plugin never overwrites samples that are already on the device and never deletes anything.
 - After a successful upload the pad remembers the slot number and the mirror switches to *character 46.9k*
   (the same rate as on the device). The pad's sound settings on the device (pitch, level…) stay at their defaults.
 - Works in *port* and *host* modes (the plugin briefly opens its own MIDI ports to the device). Close the official
@@ -317,12 +374,12 @@ slot, assigning to a pad (`sym` metadata), playback (USB audio measurement), dow
 
 ## Troubleshooting / FAQ
 
-Version 0.3.0 brought many changes in a short time, so it may still contain bugs. If something below does not help,
-please open an issue with your device model, OS version (shown on the display as `dev: ep-133 os 2.6.1`), DAW and what you did.
+If something below does not help, please open an issue with your device model, OS version (shown in the *device* tab),
+DAW and what you did.
 
 **The device froze or restarted while sync was on.** Switch the device off and on, then turn *sync* on again.
 Sync pauses from play to stop (on the device or in the DAW) and reads the whole project only when you click
-**sync tempo** or open **device tools**. If it keeps happening, turn *sync* off and tell us what you were doing.
+**sync tempo** or open the **patterns** tab. If it keeps happening, turn *sync* off and tell us what you were doing.
 
 **The device restarts when it saves a pattern I recorded.** This happened when the device led the clock (it sends clock
 and starts the DAW, setting 102) and the plugin's **clock** was on. The plugin now turns its clock off by itself when it
@@ -332,7 +389,7 @@ receives the device's clock (the switch shows `clock (ep)`). Use the plugin cloc
 another program uses its SysEx connection (e.g. the browser sample tool). Sync retries every few seconds; close the other tool.
 
 **Sync shows `paused while the device plays`.** Normal: nothing is read or written while the device or the DAW plays.
-Changes made in the meantime (knobs, samples, tempo, device tools) are sent about 3 s after stop.
+Changes made in the meantime (knobs, samples, tempo, patterns) are sent about 3 s after stop.
 
 **The `ep` tempo on the display is old.** The device tempo is read only when you click **sync tempo**
 (it also sends the DAW tempo to the device first).
@@ -340,12 +397,18 @@ Changes made in the meantime (knobs, samples, tempo, device tools) are sent abou
 **Pads still play on the device with clock off.** Normal: **clock** only sends MIDI clock and start/stop.
 Notes from the pads, the keyboard and the piano roll always go to the device.
 
-**Patterns are missing or empty in device tools.** The list is read when you open the window: close and open it
-again after recording a new pattern. Projects without patterns show an empty list.
+**Patterns are missing or empty in the patterns tab.** Click **read from device** after recording a new pattern.
+Projects without patterns show an empty list.
+
+**Sample memory says `turn on sync`.** The memory and the sample list are read over the same SysEx link as sync, so they
+need *sync with ep* on (and the device connected).
+
+**A sample I dropped on a pad was not uploaded.** If a sample with the same name is already on the device, the pad gets
+that slot instead (no duplicates); the pad status says `(already on device)`. Rename the file if it is a different sound.
 
 **A MIDI file dropped as a new pattern does not appear on the device (experimental).** Only notes 36-83 are used
 (36 = pad `.` of group A, see the MIDI map), up to 255 notes per group, first free pattern number in each group.
-The whole project file is rewritten, so back up first (**backup projects**) and test on a spare project.
+The whole project file is rewritten, so back up first (**back up all projects**) and test on a spare project.
 
 **The mirror sounds different from the device.** Attack, release and choke groups are approximate; time stretch,
 loops and effects of the device are not reproduced.
@@ -360,7 +423,10 @@ Source/
   Sampler/       SampleData (decoding, "character" versions), SampleLibrary (background loading, swapping
                  between threads, state), MirrorSampler (voice engine, routing, delay)
   Device/        sample transfer over SysEx: EpFileClient, EpAudio, DeviceLink (protocol: Core/EpSysex)
-  UI/            MirrorLookAndFeel, PixelDisplay, PadGrid, PadInspector, DevicePanel, HelpOverlay (the ? help)
+  UI/            MirrorLookAndFeel (colours, fonts, controls), PixelDisplay, PadGrid, PadInspector, TrimView,
+                 KitBrowser (kits tab), DeviceTools (patterns / device tabs), DevicePanel, HelpOverlay (the ? help)
+Resources/Fonts/ IBM Plex Mono (SIL OFL 1.1), built into the plugin
+docs/ui/         screenshots of the tabs
   PluginProcessor / PluginEditor / Parameters
 Tests/           unit tests (juce::UnitTest)
 Tools/capture_window.ps1   screenshot of the Standalone window to PNG
@@ -383,5 +449,7 @@ commercial JUCE licence).
 - The device file-system protocol is based on MIT-licensed community projects:
   [kmorrill/ep-series-sysex](https://github.com/kmorrill/ep-series-sysex) and
   [ZacharySBrown/ep133-ppak](https://github.com/ZacharySBrown/ep133-ppak) (pad level curve from kmorrill's measurements).
+- The window font is [IBM Plex Mono](https://github.com/IBM/plex) (Copyright IBM Corp.), embedded under the SIL Open Font License 1.1
+  (`Resources/Fonts/OFL.txt`).
 - This project is not affiliated with teenage engineering. EP-133, K.O. II, EP-40, riddim, EP-1320 and medieval are trademarks of their owners; the names are
   used only to describe compatibility. The SysEx features are experimental and you use them at your own risk.

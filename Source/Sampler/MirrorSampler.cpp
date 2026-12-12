@@ -23,6 +23,15 @@ namespace pm
 
         numEvents = 0;
         sampleClock = 0;
+        resetFaders();
+    }
+
+    void MirrorSampler::resetFaders() noexcept
+    {
+        for (auto& g : faders)
+            g.fill (-1);
+        lpfHz.fill (20000.0f);
+        hpfHz.fill (20.0f);
     }
 
     int MirrorSampler::getNumActiveVoices() const noexcept
@@ -92,17 +101,26 @@ namespace pm
         v->linear = characterMode != 0;
         v->position = (double) startSample;
 
+        const auto& fd = faders[(size_t) (groupOfPad (pad) & 3)];
         const double semis = (double) s.pitch.load (std::memory_order_relaxed) + extraSemitones;
-        v->increment = dataRate / sampleRate * std::pow (2.0, semis / 12.0);
+        v->baseIncrement = dataRate / sampleRate * std::pow (2.0, semis / 12.0);
+        v->increment = v->baseIncrement;
 
+        if (fd[fVel] >= 0)
+            velocity = juce::jmax (1, fd[fVel]) / 127.0f;      // fader VEL: stała siła uderzenia
         const float gain = juce::Decibels::decibelsToGain (s.gainDb.load (std::memory_order_relaxed), -60.0f) * velocity;
         const float pan = juce::jlimit (-1.0f, 1.0f, s.pan.load (std::memory_order_relaxed));
+        v->baseGain = gain;
+        v->basePan = pan;
+        v->curL = -1.0f;
+        for (auto& z : v->lp) z = 0.0f;
+        for (auto& z : v->hp) z = 0.0f;
         const float angle = (pan + 1.0f) * juce::MathConstants<float>::pi * 0.25f;   // stała moc
         v->gainL = gain * std::cos (angle) * juce::MathConstants<float>::sqrt2;
         v->gainR = gain * std::sin (angle) * juce::MathConstants<float>::sqrt2;
 
         // attack jak w urządzeniu (0..255; krzywa przybliżona: 255 = ok. 2 s)
-        const int attack = s.attack.load (std::memory_order_relaxed);
+        const int attack = fd[fAtk] >= 0 ? fd[fAtk] * 255 / 127 : s.attack.load (std::memory_order_relaxed);
         v->attackStep = attack > 0 ? (float) (1.0 / (juce::jmax (0.001, 2.0 * std::pow (attack / 255.0, 2.0)) * sampleRate)) : 0.0f;
         v->env = attack > 0 ? v->attackStep : 1.0f;
         v->envStep = 0.0f;
@@ -124,7 +142,8 @@ namespace pm
                 && library.settings (v.pad).gate.load (std::memory_order_relaxed) != 0)
             {
                 // release z urządzenia (0..254; krzywa przybliżona: 254 = ok. 3 s), 255 = jak dotąd 30 ms
-                const int release = library.settings (v.pad).release.load (std::memory_order_relaxed);
+                const int fr = faders[(size_t) (v.group & 3)][fRel];
+                const int release = fr >= 0 ? fr * 254 / 127 : library.settings (v.pad).release.load (std::memory_order_relaxed);
                 v.releasing = true;
                 v.attackStep = 0.0f;
                 v.envStep = release < 255 ? (float) (juce::jmax (v.env, 0.001f) / (juce::jmax (0.005, 3.0 * std::pow (release / 255.0, 2.0)) * sampleRate))
@@ -135,6 +154,12 @@ namespace pm
 
     void MirrorSampler::handleEvent (const Event& e, const BlockParams& params, const BusMask& enabledBuses)
     {
+        if (e.control)
+        {
+            faders[(size_t) (e.group & 3)][(size_t) juce::jlimit (0, numFaders - 1, (int) e.note)] = e.velocity;
+            return;
+        }
+
         if (! e.noteOn)
         {
             releaseVoices (e.note);
@@ -165,6 +190,18 @@ namespace pm
         if (count <= 0)
             return;
 
+        // filtry grup: częstotliwość wygładzona (ok. 20 ms), fader nieruszony = filtr wyłączony
+        const float nyq = (float) sampleRate * 0.45f;
+        const float smooth = 1.0f - std::exp (-(float) count / (0.020f * (float) sampleRate));
+        auto ccToHz = [] (int cc) { return 20.0f * std::pow (1000.0f, (float) cc / 127.0f); };
+        for (int g = 0; g < 4; ++g)
+        {
+            const int lc = faders[(size_t) g][fLpf], hc = faders[(size_t) g][fHpf];
+            const float lt = lc < 0 ? 20000.0f : ccToHz (lc), ht = hc < 0 ? 20.0f : ccToHz (hc);
+            lpfHz[(size_t) g] = std::exp (std::log (lpfHz[(size_t) g]) + (std::log (lt) - std::log (lpfHz[(size_t) g])) * smooth);
+            hpfHz[(size_t) g] = std::exp (std::log (hpfHz[(size_t) g]) + (std::log (ht) - std::log (hpfHz[(size_t) g])) * smooth);
+        }
+
         for (auto& v : voices)
         {
             if (! v.active)
@@ -179,9 +216,40 @@ namespace pm
                 outR = outputs[1];
             }
 
+            const auto& fd = faders[(size_t) (v.group & 3)];
+            const float level = fd[fLvl] < 0 ? 1.0f : juce::square ((float) fd[fLvl] / 127.0f);
+            const float pan = fd[fPan] < 0 ? v.basePan : juce::jlimit (-1.0f, 1.0f, (float) (fd[fPan] - 64) / 63.0f);
+            const float angle = (pan + 1.0f) * juce::MathConstants<float>::pi * 0.25f;   // stała moc
+            const float tl = v.baseGain * level * std::cos (angle) * juce::MathConstants<float>::sqrt2 * params.levelGain;
+            const float tr = v.baseGain * level * std::sin (angle) * juce::MathConstants<float>::sqrt2 * params.levelGain;
+            if (v.curL < 0.0f) { v.curL = tl; v.curR = tr; }
+            const float stepL = (tl - v.curL) / (float) count, stepR = (tr - v.curR) / (float) count;
+            const double semis = (fd[fPtc] < 0 ? 0.0 : (fd[fPtc] - 64) / 64.0 * 12.0) + (fd[fTune] < 0 ? 0.0 : (fd[fTune] - 64) / 64.0);
+            v.increment = semis == 0.0 ? v.baseIncrement : v.baseIncrement * std::pow (2.0, semis / 12.0);
+
+            // SVF (TPT), 12 dB/okt., Q 0.707
+            const float lf = lpfHz[(size_t) (v.group & 3)], hf = hpfHz[(size_t) (v.group & 3)];
+            const bool useLp = lf < 19000.0f, useHp = hf > 21.0f;
+            const float k = juce::MathConstants<float>::sqrt2;
+            auto coeffs = [&] (float f, float& a1, float& a2, float& a3)
+            {
+                const float g = std::tan (juce::MathConstants<float>::pi * juce::jmin (f, nyq) / (float) sampleRate);
+                a1 = 1.0f / (1.0f + g * (g + k)); a2 = g * a1; a3 = g * a2;
+            };
+            float la1 = 0, la2 = 0, la3 = 0, ha1 = 0, ha2 = 0, ha3 = 0;
+            if (useLp) coeffs (lf, la1, la2, la3);
+            if (useHp) coeffs (hf, ha1, ha2, ha3);
+            auto svf = [k] (float x, float* s, float a1, float a2, float a3, bool high)
+            {
+                const float v3 = x - s[1];
+                const float v1 = a1 * s[0] + a2 * v3;
+                const float v2 = s[1] + a2 * s[0] + a3 * v3;
+                s[0] = 2.0f * v1 - s[0];
+                s[1] = 2.0f * v2 - s[1];
+                return high ? x - k * v1 - v2 : v2;
+            };
+
             const float groupTarget = isGroupAudible (params.mutes, v.group) ? 1.0f : 0.0f;
-            const float gl = v.gainL * params.levelGain;
-            const float gr = v.gainR * params.levelGain;
             const int last = v.length - 1;
 
             for (int i = 0; i < count; ++i)
@@ -220,8 +288,12 @@ namespace pm
                 v.groupGain += (groupTarget - v.groupGain) * groupFadeCoeff;
                 const float g = v.env * v.groupGain;
 
-                outL[start + i] += l * gl * g;
-                outR[start + i] += r * gr * g;
+                if (useLp) { l = svf (l, v.lp, la1, la2, la3, false); r = svf (r, v.lp + 2, la1, la2, la3, false); }
+                if (useHp) { l = svf (l, v.hp, ha1, ha2, ha3, true); r = svf (r, v.hp + 2, ha1, ha2, ha3, true); }
+                v.curL += stepL;
+                v.curR += stepR;
+                outL[start + i] += l * v.curL * g;
+                outR[start + i] += r * v.curR * g;
 
                 v.position += v.increment;
 
@@ -255,6 +327,19 @@ namespace pm
             if (on || off)
                 pushEvent ({ sampleClock + juce::jlimit (0, numSamples - 1, meta.samplePosition) + params.delaySamples,
                              (uint8_t) (d[1] & 0x7F), (uint8_t) (d[2] & 0x7F), on });
+            else if (type == 0xB0 && (d[0] & 0x0F) < 4 && d[1] >= faderFirstCc && d[1] < faderFirstCc + numFaders)
+            {
+                // fader grupy z patternu: w czasie jak nuty (z kompensacją opóźnienia lustra)
+                Event ce;
+                ce.time = sampleClock + juce::jlimit (0, numSamples - 1, meta.samplePosition) + params.delaySamples;
+                ce.note = (uint8_t) (d[1] - faderFirstCc);
+                ce.velocity = (uint8_t) (d[2] & 0x7F);
+                ce.control = true;
+                ce.group = (uint8_t) (d[0] & 0x0F);
+                pushEvent (ce);
+            }
+            else if (type == 0xB0 && d[1] == 121 && (d[0] & 0x0F) < 4)   // reset all controllers: fadery grupy nieruszone
+                faders[(size_t) (d[0] & 0x0F)].fill (-1);
             else if (type == 0xB0 && (d[1] == 120 || d[1] == 123))   // all sound / notes off
                 for (auto& v : voices)
                     if (v.active) { v.releasing = true; v.envStep = chokeStep; }

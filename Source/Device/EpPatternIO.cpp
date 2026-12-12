@@ -104,6 +104,35 @@ namespace pm::ep
         for (int i = 0; i < all.getNumEvents(); ++i)
         {
             auto* e = all.getEventPointer (i);
+            if (e->message.isController())
+            {
+                // automatyka fadera: CC 102..113 na kanale 1..4 = grupa A..D (jak w eksporcie)
+                const int param = e->message.getControllerNumber() - faderFirstCc;
+                const int g = e->message.getChannel() - 1;
+                if (param < 0 || param >= numFaderParams || g < 0 || g >= numGroups)
+                    continue;
+                PatternEvent ev;
+                ev.tick = juce::jmax (0, toTicks (e->message.getTimeStamp()) / automationStepTicks * automationStepTicks);
+                ev.pad = padFromGroupIndex (g, 0);
+                ev.type = 1;
+                ev.note = param;
+                ev.velocity = 0;
+                ev.duration = faderCcToValue (e->message.getControllerValue());
+                auto& list = byGroup[(size_t) g].events;
+                // gęste krzywe z DAW-a: jeden krok na 6 ticków i parametr, bez powtórzeń tej samej wartości
+                bool replaced = false, same = false;
+                for (auto it = list.rbegin(); it != list.rend(); ++it)
+                    if (it->type == 1 && it->note == param)
+                    {
+                        if (it->tick == ev.tick) { it->duration = ev.duration; replaced = true; }
+                        else same = it->duration == ev.duration;
+                        break;
+                    }
+                if (! replaced && ! same)
+                    list.push_back (ev);
+                lastTick[(size_t) g] = juce::jmax (lastTick[(size_t) g], ev.tick + 1);
+                continue;
+            }
             if (! e->message.isNoteOn())
                 continue;
             const int pad = padForNote (e->message.getNoteNumber());
@@ -140,9 +169,25 @@ namespace pm::ep
                 continue;
             }
             p.bars = juce::jlimit (1, 99, (lastTick[(size_t) g] + ticksPerBar - 1) / ticksPerBar);
-            if (p.events.size() > 255)
-                p.events.resize (255);
-            made.add (describePattern (p));
+            std::stable_sort (p.events.begin(), p.events.end(), [] (const PatternEvent& a, const PatternEvent& b) { return a.tick < b.tick; });
+            // pattern mieści 255 zdarzeń: najpierw rzednieje automatyka (co drugi krok), nuty na końcu
+            bool thinned = false;
+            while (p.events.size() > 255)
+            {
+                std::vector<PatternEvent> kept;
+                int k = 0;
+                for (auto& ev : p.events)
+                    if (ev.type != 1 || (k++ % 2) == 0)
+                        kept.push_back (ev);
+                if (kept.size() == p.events.size())
+                {
+                    p.events.resize (255);
+                    break;
+                }
+                p.events = std::move (kept);
+                thinned = true;
+            }
+            made.add (describePattern (p) + (thinned ? " (fader steps thinned)" : juce::String()));
             out.push_back (p);
         }
 
@@ -150,7 +195,7 @@ namespace pm::ep
         if (outside > 0)
             report << " (" << outside << " notes outside pads 36-83 skipped)";
         if (out.empty() && report.isEmpty())
-            report = "no notes for pads (midi notes 36-83)";
+            report = "no notes for pads (midi notes 36-83) and no fader cc (102-113, channels 1-4)";
         return out;
     }
 }

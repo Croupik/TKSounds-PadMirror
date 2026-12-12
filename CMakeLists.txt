@@ -16,7 +16,7 @@ cmake_minimum_required(VERSION 3.22)
 set(CMAKE_OSX_DEPLOYMENT_TARGET "12.0" CACHE STRING "Minimum macOS version (oldest that current Xcode can target)")
 set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64" CACHE STRING "Universal binary")
 
-project(PADMIRROR VERSION 0.3.1 LANGUAGES C CXX)
+project(PADMIRROR VERSION 0.5.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -76,6 +76,14 @@ file(GLOB_RECURSE PADMIRROR_SOURCES CONFIGURE_DEPENDS Source/*.h Source/*.cpp)
 file(GLOB PADMIRROR_TEST_SOURCES CONFIGURE_DEPENDS Tests/*.h Tests/*.cpp)
 file(GLOB PADMIRROR_MIDI_SOURCES CONFIGURE_DEPENDS Source/Midi/*.h Source/Midi/*.cpp Source/Sampler/*.h Source/Sampler/*.cpp)
 target_sources(PadMirror PRIVATE ${PADMIRROR_SOURCES})
+
+# Krój okna (makieta): IBM Plex Mono, SIL Open Font License 1.1 (Resources/Fonts/OFL.txt).
+juce_add_binary_data(PadMirrorFonts
+    NAMESPACE BinaryData
+    SOURCES
+        Resources/Fonts/IBMPlexMono-Regular.ttf
+        Resources/Fonts/IBMPlexMono-Medium.ttf
+        Resources/Fonts/IBMPlexMono-SemiBold.ttf)
 target_include_directories(PadMirror PRIVATE Source)
 
 target_compile_definitions(PadMirror
@@ -83,10 +91,13 @@ target_compile_definitions(PadMirror
         JUCE_WEB_BROWSER=0
         JUCE_USE_CURL=0
         JUCE_VST3_CAN_REPLACE_VST2=0
-        JUCE_DISPLAY_SPLASH_SCREEN=0)
+        JUCE_DISPLAY_SPLASH_SCREEN=0
+    PRIVATE
+        PADMIRROR_HAS_PLEX=1)
 
 target_link_libraries(PadMirror
     PRIVATE
+        PadMirrorFonts
         juce::juce_audio_utils
         juce::juce_audio_formats
         juce::juce_dsp

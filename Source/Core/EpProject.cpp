@@ -121,10 +121,28 @@ namespace pm::ep
                 out.push_back ({ on, 1, 0x90, (uint8_t) note, (uint8_t) std::clamp (e.velocity, 1, 127) });
                 out.push_back ({ off, 0, 0x80, (uint8_t) note, 0 });
             }
+
+            // automatyka faderów grupy: CC na kanale grupy, przed nutą w tym samym ticku
+            for (const auto& e : p.events)
+            {
+                if (e.type != 1 || e.note < 0 || e.note >= numFaderParams)
+                    continue;
+                const int at = offset + e.tick;
+                if (at >= endTick)
+                    continue;
+                out.push_back ({ at, -1, (uint8_t) (0xB0 | (p.group & 0x03)), (uint8_t) (faderFirstCc + e.note),
+                                 (uint8_t) faderValueToCc (e.duration) });
+            }
         }
     }
 
     //==============================================================================================
+    const char* faderParamName (int param) noexcept
+    {
+        static const char* names[numFaderParams] = { "lvl", "ptc", "tim", "lpf", "hpf", "fx", "atk", "rel", "pan", "tune", "vel", "mod" };
+        return param >= 0 && param < numFaderParams ? names[param] : "?";
+    }
+
     bool readTar (const std::vector<uint8_t>& tar, std::vector<TarMember>& out)
     {
         out.clear();
@@ -216,20 +234,36 @@ namespace pm::ep
         const auto& d = m.data;
         out.bars = std::max (1, (int) d[1]);
         out.events.clear();
-        // OS 2.6.1: 7 B na zdarzenie (tick u16, pad<<3|typ, nuta, velocity, długość u16), liczba w bajcie 2
+        // OS 2.6.1 (zrzut z urządzenia 2026-12-12), liczba zdarzeń w bajcie 2, zdarzenia różnej długości:
+        //   nuta 7 B:       tick u16, (pad-1)<<3 | 0, nuta, velocity, długość u16
+        //   automatyka 6 B: tick u16, 0x01, parametr fadera, wartość u16 (bez bajtu velocity)
         const size_t count = d[2];
-        for (size_t pos = 4; pos + eventBytes <= d.size() && out.events.size() < count; pos += eventBytes)
+        size_t pos = 4;
+        while (out.events.size() < count && pos + 3 <= d.size())
         {
             const uint8_t* e = d.data() + pos;
+            const int type = e[2] & 0x07;
+            const size_t size = type == 1 ? automationEventBytes : eventBytes;
+            if (pos + size > d.size())
+                break;
             PatternEvent ev;
             ev.tick = le16 (e);
-            ev.type = e[2] & 0x07;
+            ev.type = type;
             const int index = indexFromSysexPadNumber (((e[2] >> 3) & 0x1F) + 1);
             ev.pad = index < 0 ? -1 : padFromGroupIndex (out.group, index);
             ev.note = e[3];
-            ev.velocity = e[4];
-            ev.duration = le16 (e + 5);
+            if (type == 1)
+            {
+                ev.velocity = 0;
+                ev.duration = le16 (e + 4);
+            }
+            else
+            {
+                ev.velocity = e[4];
+                ev.duration = le16 (e + 5);
+            }
             out.events.push_back (ev);
+            pos += size;
         }
         return true;
     }
@@ -251,10 +285,22 @@ namespace pm::ep
         {
             uint8_t b[eventBytes] {};
             putLe16 (b, e.tick);
-            b[2] = (uint8_t) (((sysexPadNumber (indexInGroup (e.pad)) - 1) << 3) | (e.type & 0x07));
-            b[3] = (uint8_t) std::clamp (e.note, 0, 127);
-            b[4] = (uint8_t) std::clamp (e.velocity, 1, 127);
-            putLe16 (b + 5, e.type == 1 ? std::clamp (e.duration, 0, 32767) : std::clamp (e.duration, 1, 65535));
+            if (e.type == 1)
+            {
+                // automatyka 6 B: bez numeru pada (dotyczy grupy), bajt 3 = parametr fadera, wartość u16
+                b[2] = 0x01;
+                b[3] = (uint8_t) std::clamp (e.note, 0, numFaderParams - 1);
+                putLe16 (b + 4, std::clamp (e.duration, 0, 32767));
+                d.insert (d.end(), b, b + automationEventBytes);
+                continue;
+            }
+            else
+            {
+                b[2] = (uint8_t) (((sysexPadNumber (indexInGroup (e.pad)) - 1) << 3) | (e.type & 0x07));
+                b[3] = (uint8_t) std::clamp (e.note, 0, 127);
+                b[4] = (uint8_t) std::clamp (e.velocity, 1, 127);
+            }
+            putLe16 (b + 5, std::clamp (e.duration, 1, 65535));
             d.insert (d.end(), b, b + eventBytes);
         }
         return d;

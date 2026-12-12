@@ -35,6 +35,14 @@ namespace pm
 
         int getNumActiveVoices() const noexcept;
 
+        /** Fadery grupy z patternu (CC 102..113 na kanałach 1..4, jak eksport patternu): wartość 0..127, -1 = nieruszony.
+            Działają: LVL, PTC, LPF, HPF, ATK, REL, PAN, TUNE, VEL; TIM / FX / MOD nie mają odpowiednika w lustrze. */
+        enum FaderParam { fLvl = 0, fPtc, fTim, fLpf, fHpf, fFx, fAtk, fRel, fPan, fTune, fVel, fMod, numFaders };
+        static constexpr int faderFirstCc = 102;
+        int getFader (int group, int param) const noexcept { return faders[(size_t) (group & 3)][(size_t) param]; }
+        int countActiveVoices() const noexcept { int n = 0; for (auto& v : voices) n += v.active ? 1 : 0; return n; }
+        void setFader (int group, int param, int value) noexcept { faders[(size_t) (group & 3)][(size_t) juce::jlimit (0, numFaders - 1, param)] = juce::jlimit (-1, 127, value); }
+
     private:
         struct Voice
         {
@@ -49,6 +57,11 @@ namespace pm
             float attackStep = 0.0f;            // narastanie (attack z urządzenia), 0 = bez
             bool releasing = false;
             float groupGain = 1.0f;
+            float basePan = 0.0f;              // pan pada (bez fadera)
+            double baseIncrement = 1.0;        // bez fadera PTC / TUNE
+            float baseGain = 1.0f;             // gain pada * velocity
+            float curL = -1.0f, curR = 0.0f;   // bieżące wzmocnienie (płynne zmiany faderów), -1 = start
+            float lp[4] {}, hp[4] {};          // filtry SVF (L ic1, ic2, R ic1, ic2)
             int pad = -1, note = -1, group = 0, bus = 0;
             uint64_t age = 0;
             bool active = false;
@@ -59,6 +72,8 @@ namespace pm
             int64_t time = 0;
             uint8_t note = 0, velocity = 0;
             bool noteOn = false;
+            bool control = false;      // CC fadera: note = parametr, velocity = wartość, group
+            uint8_t group = 0;
         };
 
         void handleEvent (const Event& e, const BlockParams& params, const BusMask& enabledBuses);
@@ -74,6 +89,10 @@ namespace pm
 
         std::array<Voice, maxVoices> voices;
         uint64_t voiceCounter = 0;
+
+        std::array<std::array<int, numFaders>, 4> faders {};
+        std::array<float, 4> lpfHz {}, hpfHz {};     // wygładzone częstotliwości filtrów grup
+        void resetFaders() noexcept;
 
         std::array<Event, maxPendingEvents> events;
         int numEvents = 0;

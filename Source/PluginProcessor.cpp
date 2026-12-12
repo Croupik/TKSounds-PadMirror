@@ -1,6 +1,7 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
 #include "Sampler/SampleChopper.h"
+#include "Sampler/Kits.h"
 #include "Core/ClockMath.h"
 #include "Midi/PreciseTime.h"
 #include "Device/EpFileClient.h"
@@ -27,6 +28,9 @@ PadMirrorProcessor::PadMirrorProcessor()
       apvts (*this, nullptr, "PadMirror", pm::param::createLayout())
 {
     using namespace pm::param;
+    for (auto& g : faderView)
+        for (auto& v : g)
+            v.store (-1);
     pMode          = apvts.getRawParameterValue (bridgeMode);
     pChannel       = apvts.getRawParameterValue (midiChannel);
     pClockOn       = apvts.getRawParameterValue (clockOn);
@@ -76,6 +80,7 @@ void PadMirrorProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     for (auto* b : { &outMidi, &injectedMidi, &deviceMidi, &hostFiltered, &mirrorMidi })
         b->ensureSize ((size_t) juce::jmax (8192, samplesPerBlock * 16));
     sampler.prepare (sampleRate);
+    preview.prepare (sampleRate);
 }
 
 void PadMirrorProcessor::sendUiNote (int note, bool on)
@@ -422,7 +427,7 @@ juce::String PadMirrorProcessor::getMidiInText()
         midiInQueue.pop();
     }
 
-    while (midiInLines.size() > 2)
+    while (midiInLines.size() > 3)
         midiInLines.remove (0);
 
     if (! bridge.isInputOpen())
@@ -713,6 +718,12 @@ void PadMirrorProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::M
     // --- lustro -------------------------------------------------------------------------------------
     buffer.clear();
 
+    // fadery z okna -> stan lustra (przed nutami tego bloku)
+    for (int g = 0; g < 4; ++g)
+        for (int p = 0; p < 12; ++p)
+            if (const int r = faderRequest[(size_t) g][(size_t) p].exchange (0, std::memory_order_acquire); r != 0)
+                sampler.setFader (g, p, r - 1000);
+
     pm::MirrorSampler::OutputPointers outs {};
     pm::BusMask enabled {};
     const bool multi = pMultiOut->load() > 0.5f;
@@ -747,6 +758,16 @@ void PadMirrorProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::M
         bp.delaySamples = juce::roundToInt (pDelay->load() * getSampleRate() / 1000.0);
 
         sampler.process (*mirrorInput, buffer.getNumSamples(), bp, outs, enabled);
+    }
+
+    for (int g = 0; g < 4; ++g)
+        for (int p = 0; p < 12; ++p)
+            faderView[(size_t) g][(size_t) p].store (sampler.getFader (g, p), std::memory_order_relaxed);
+    activeVoices.store (sampler.countActiveVoices(), std::memory_order_relaxed);
+
+    if (outs[0] != nullptr && realtime)
+    {
+        preview.render (outs[0], outs[1], buffer.getNumSamples());   // odsłuch kitu: tylko główne wyjście
     }
 
     hostMidi.swapWith (outMidi);
@@ -1055,4 +1076,110 @@ void PadMirrorProcessor::syncTempoNow()
     {
         uploader.requestProjectRead();
     }
+}
+
+//==================================================================================================
+// Kity: folder / pliki -> grupa, zapis grupy jako kit, kit -> grupa. Sample idą przez zwykłe wczytanie pada,
+// więc auto send (sync), zapis w sesji i lustro działają bez zmian.
+
+namespace
+{
+    juce::String groupName (int group) { return juce::String::charToString ((juce::juce_wchar) pm::groupLetter (group)); }
+}
+
+juce::String PadMirrorProcessor::loadFilesToGroup (const juce::StringArray& paths, int group)
+{
+    return loadFileList (pm::kit::collectAudioFiles (paths), group);
+}
+
+int PadMirrorProcessor::groupCapacity (int group)
+{
+    return (pm::numGroups - juce::jlimit (0, pm::numGroups - 1, group)) * pm::padsPerGroup;
+}
+
+juce::String PadMirrorProcessor::loadFileList (const juce::Array<juce::File>& files, int group)
+{
+    group = juce::jlimit (0, pm::numGroups - 1, group);
+    if (files.isEmpty())
+        return "no audio files found";
+
+    // od grupy upuszczenia do D: każdy podfolder = nowa grupa, ponad 12 = następna grupa
+    const auto groups = pm::kit::splitIntoGroups (files, pm::numGroups - group);
+    if (groups.empty())
+        return "too many samples: " + juce::String (files.size()) + " (room for " + juce::String (groupCapacity (group)) + ")";
+
+    int loaded = 0;
+    juce::StringArray notes;
+    for (size_t gi = 0; gi < groups.size(); ++gi)
+    {
+        const int g = group + (int) gi;
+        const auto assigned = pm::kit::assignToGroup (groups[gi]);
+        for (auto& [index, file] : assigned)
+        {
+            const int pad = pm::padFromGroupIndex (g, index);
+            auto& s = library.settings (pad);
+            s.gainDb = 0.0f;
+            s.pan = 0.0f;
+            s.pitch = 0.0f;
+            s.gate = 0;
+            s.deviceSlot = 0;
+            library.loadFile (pad, file);
+        }
+        loaded += (int) assigned.size();
+        notes.add (groupName (g) + " " + juce::String ((int) assigned.size()) + "/12");
+    }
+    library.sendChangeMessage();
+
+    juce::String text = juce::String (loaded) + " samples -> " + notes.joinIntoString (", ");
+    const int free = (int) groups.size() * pm::padsPerGroup - loaded;
+    if (free > 0)
+        text << "  - note: " << free << (free == 1 ? " pad" : " pads") << " not filled (unchanged)";
+    return text;
+}
+
+juce::String PadMirrorProcessor::saveGroupAsKit (int group, const juce::String& name)
+{
+    juce::String error;
+    const auto folder = pm::kit::saveGroup (library, juce::jlimit (-1, pm::numGroups - 1, group), name, error);   // -1 = cały zestaw
+    return folder == juce::File() ? "save kit: " + error : "kit saved: " + folder.getFileName();
+}
+
+juce::String PadMirrorProcessor::applyKit (const juce::File& kitFolder, int group)
+{
+    group = juce::jlimit (0, pm::numGroups - 1, group);
+    const auto kit = pm::kit::loadKit (kitFolder);
+    if (! kit.isValid())
+        return "kit not readable: " + kitFolder.getFileName();
+
+    // kit zastępuje całą grupę (cały zestaw: wszystkie 4 grupy): pady bez sampla w kicie są czyszczone (w urządzeniu też, przy sync)
+    const int count = kit.allGroups ? pm::numPads : pm::padsPerGroup;
+    for (int i = 0; i < count; ++i)
+    {
+        const int pad = kit.allGroups ? i : pm::padFromGroupIndex (group, i);
+        const auto* e = kit.find (i);
+        if (e == nullptr)
+        {
+            if (library.getPadInfo (pad).state != pm::SampleLibrary::PadState::empty)
+                library.clearPad (pad);
+            continue;
+        }
+
+        auto& s = library.settings (pad);
+        s.gainDb = e->gainDb;
+        s.pan = e->pan;
+        s.pitch = e->pitch;
+        s.gate = e->gate;
+        s.output = e->output;
+        s.character = e->character;
+        s.trimStart = e->trimStart;
+        s.trimEnd = e->trimEnd;
+        s.attack = e->attack;
+        s.release = e->release;
+        s.choke = e->choke;
+        s.deviceSlot = 0;
+        library.loadFile (pad, e->file, true);
+    }
+    library.sendChangeMessage();
+    return "kit " + kit.name + (kit.allGroups ? juce::String (" -> all groups") : " -> group " + groupName (group))
+           + (isSyncOn() ? " (sending to the device...)" : juce::String());
 }

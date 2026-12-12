@@ -89,7 +89,7 @@ namespace pm::ui
 
     juce::Rectangle<float> TrimView::waveArea() const
     {
-        return getLocalBounds().toFloat().reduced (1.0f);
+        return getLocalBounds().toFloat().reduced (8.0f, 20.0f);
     }
 
     float TrimView::fractionToX (float f) const
@@ -106,49 +106,55 @@ namespace pm::ui
 
     void TrimView::paint (juce::Graphics& g)
     {
+        // makieta: ciemne pole (promień 6), przebieg pomarańczowymi słupkami 2 px co 5 px (8 px od boków, 20 od góry / dołu)
         const auto& colours = themeOf (*this);
         const auto bounds = getLocalBounds().toFloat();
-        g.setColour (colours.screen);
-        g.fillRoundedRectangle (bounds, 3.0f);
+        g.setColour (colours.dark);
+        g.fillRoundedRectangle (bounds, 6.0f);
 
         const auto a = waveArea();
         if (peaks.empty())
         {
-            g.setColour (colours.screenOn.withAlpha (0.55f));
-            g.setFont (mono (11.0f));
-            g.drawText ("no sample", a, juce::Justification::centred);
+            draw::text (g, "no sample", bounds, 11.0f, 400, colours.screenOn.withAlpha (0.5f), juce::Justification::centred);
             return;
         }
 
-        const float mid = a.getCentreY(), half = a.getHeight() * 0.45f;
         const float x0 = fractionToX (shownStart), x1 = fractionToX (shownEnd);
+        float top = 0.0f;
+        for (auto& p : peaks)
+            top = juce::jmax (top, std::abs (p.first), std::abs (p.second));
+        const float scale = top > 0.0f ? 1.0f / top : 1.0f;
 
-        for (size_t c = 0; c < peaks.size(); ++c)
+        const int bars = (int) ((a.getWidth() + 3.0f) / 5.0f);
+        for (int i = 0; i < bars; ++i)
         {
-            const float x = a.getX() + (float) c + 0.5f;
-            const bool inside = x >= x0 && x <= x1;
-            g.setColour (inside ? colours.screenOn : colours.screenOff.brighter (0.25f));
-            g.drawVerticalLine ((int) x, mid - peaks[c].second * half, mid - peaks[c].first * half + 1.0f);
+            const float x = a.getX() + (float) i * 5.0f;
+            const int c0 = juce::jlimit (0, (int) peaks.size() - 1, (int) ((float) i / (float) bars * (float) peaks.size()));
+            const int c1 = juce::jlimit (c0 + 1, (int) peaks.size(), (int) ((float) (i + 1) / (float) bars * (float) peaks.size()));
+            float m = 0.0f;
+            for (int c = c0; c < c1; ++c)
+                m = juce::jmax (m, std::abs (peaks[(size_t) c].first), std::abs (peaks[(size_t) c].second));
+            const float h = juce::jmax (2.0f, m * scale * a.getHeight());
+            const bool inside = x + 1.0f >= x0 && x + 1.0f <= x1;
+            g.setColour (inside ? colours.orangeLight.withAlpha (0.85f) : colours.screenOn.withAlpha (0.18f));
+            g.fillRect (x, a.getCentreY() - h * 0.5f, 2.0f, h);
         }
 
-        // markers
-        g.setColour (colours.orange);
-        g.fillRect (juce::Rectangle<float> (x0 - 1.0f, a.getY(), 2.0f, a.getHeight()));
-        g.fillRect (juce::Rectangle<float> (x1 - 1.0f, a.getY(), 2.0f, a.getHeight()));
-        juce::Path markerFlags;
-        markerFlags.addTriangle (x0, a.getY(), x0 + 7.0f, a.getY(), x0, a.getY() + 7.0f);
-        markerFlags.addTriangle (x1, a.getY(), x1 - 7.0f, a.getY(), x1, a.getY() + 7.0f);
-        g.fillPath (markerFlags);
+        // znaczniki początku / końca (tylko gdy przycięte albo pod myszą)
+        if (shownStart > 0.0f || shownEnd < 1.0f || isMouseOver())
+        {
+            g.setColour (colours.white);
+            for (float mx : { x0, x1 })
+                g.fillRect (juce::Rectangle<float> (mx - 1.0f, bounds.getY() + 8.0f, 2.0f, bounds.getHeight() - 16.0f));
+        }
 
-        // trimmed length
         if (shownStart > 0.0f || shownEnd < 1.0f)
-        {
-            g.setColour (colours.screenOn.withAlpha (0.7f));
-            g.setFont (mono (10.0f));
-            g.drawText (juce::String ((shownEnd - shownStart) * lengthSeconds, 2) + " s",
-                        a.reduced (4.0f, 2.0f), juce::Justification::bottomRight);
-        }
+            draw::text (g, juce::String ((shownEnd - shownStart) * lengthSeconds, 2) + " s", bounds.reduced (8.0f, 3.0f), 10.0f, 400,
+                        colours.screenOn.withAlpha (0.7f), juce::Justification::bottomRight);
     }
+
+    void TrimView::mouseEnter (const juce::MouseEvent&) { repaint(); }
+    void TrimView::mouseExit (const juce::MouseEvent&)  { repaint(); }
 
     void TrimView::mouseMove (const juce::MouseEvent& e)
     {

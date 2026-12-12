@@ -11,6 +11,7 @@
 #include "Midi/ClockSender.h"
 #include "Sampler/SampleLibrary.h"
 #include "Sampler/MirrorSampler.h"
+#include "Sampler/PreviewPlayer.h"
 #include "Device/DeviceLink.h"
 
 class PadMirrorProcessor : public juce::AudioProcessor,
@@ -59,6 +60,31 @@ public:
         (transients = cut at hits, otherwise equal parts). Returns a short result text for the window. */
     juce::String chopPad (int pad, bool transients, int count);
     static juce::File getChopFolder();
+
+    // --- kity (wątek wiadomości) ---------------------------------------------------------------------
+    /** Pliki / foldery -> pady grupy (perkusja rozpoznana z nazw na stałe miejsca, reszta jak chop). Tekst wyniku. */
+    juce::String loadFilesToGroup (const juce::StringArray& paths, int group);
+    /** Gotowa lista plików od grupy group w górę (podfolder = nowa grupa, ponad 12 = następna; najwyżej do D). */
+    juce::String loadFileList (const juce::Array<juce::File>& files, int group);
+    /** Ile sampli zmieści się od grupy group do D (12 na grupę). */
+    static int groupCapacity (int group);
+    /** Grupa -> kit w folderze kitów (kopie sampli + ustawienia padów). */
+    juce::String saveGroupAsKit (int group, const juce::String& name);
+    /** Kit -> grupa (zastępuje całą grupę; przy sync sample idą do urządzenia). */
+    juce::String applyKit (const juce::File& kitFolder, int group);
+    pm::PreviewPlayer& getPreview() noexcept { return preview; }
+
+    /** Fadery grupy w oknie (jak fader urządzenia, działają na dźwięk lustra): wartość 0..127, -1 = wyłączony.
+        Okno ustawia, wątek audio stosuje; stan widoczny dla okna (także z CC patternu) w getFader. */
+    void setFader (int group, int param, int value) noexcept
+    {
+        faderRequest[(size_t) (group & 3)][(size_t) juce::jlimit (0, 11, param)].store (juce::jlimit (-1, 127, value) + 1000, std::memory_order_release);
+    }
+    int getActiveVoices() const noexcept { return activeVoices.load (std::memory_order_relaxed); }
+    static constexpr int maxVoices = 64;
+    /** Ostatnie komunikaty z urządzenia (MIDI in), najnowszy na końcu (do 3). */
+    juce::StringArray getMidiInLines() { getMidiInText(); return midiInLines; }
+    int getFader (int group, int param) const noexcept { return faderView[(size_t) (group & 3)][(size_t) juce::jlimit (0, 11, param)].load (std::memory_order_relaxed); }
 
     // --- narzędzia urządzenia (SysEx, przy włączonym sync; wątek wiadomości, praca w tle) ---------------
     /** Przełącza aktywny projekt urządzenia (1..9). */
@@ -113,6 +139,7 @@ private:
 
     pm::SampleLibrary library;
     pm::MirrorSampler sampler { library };
+    pm::PreviewPlayer preview;
     pm::DeviceLink uploader;
 
     juce::MidiBuffer outMidi, injectedMidi;
@@ -175,6 +202,9 @@ private:
     std::atomic<double> hostBpm { 120.0 };
     std::atomic<bool> hostPlaying { false };
     std::array<std::atomic<uint32_t>, pm::numPads> padHits {};
+    std::array<std::array<std::atomic<int>, 12>, 4> faderRequest {};   // 0 = brak, 1000 + wartość = żądanie z okna
+    std::array<std::array<std::atomic<int>, 12>, 4> faderView {};
+    std::atomic<int> activeVoices { 0 };
 
     struct PendingDevice { bool valid = false; juce::String identifier, name; bool autoDetect = true; };
     juce::SpinLock pendingDeviceLock;
