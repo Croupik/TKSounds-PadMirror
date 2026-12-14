@@ -203,7 +203,7 @@ MirrorPanel::MirrorPanel (PadMirrorProcessor& p)
     kitsPage = std::make_unique<pm::ui::KitBrowser> (processor, [this] { return grid.getGroup(); },
                                                      [this] (const juce::StringArray& paths, int g) { return dropFilesOnGroup (paths, g); });
     patternsPage = std::make_unique<pm::ui::DeviceTools> (processor, pm::ui::DeviceTools::Page::patterns);
-    devicePage = std::make_unique<pm::ui::DeviceTools> (processor, pm::ui::DeviceTools::Page::device);
+    devicePage = std::make_unique<pm::ui::DeviceTools> (processor, pm::ui::DeviceTools::Page::device, [this] { return selectedPad; });
     addChildComponent (*kitsPage);
     addChildComponent (*patternsPage);
     addChildComponent (*devicePage);
@@ -1056,8 +1056,11 @@ PadMirrorEditor::PadMirrorEditor (PadMirrorProcessor& p)
     }
 
     const auto shots = juce::SystemStats::getEnvironmentVariable ("PADMIRROR_UI_SHOTS", {});
+    const int shotsDelay = juce::jmax (1500, juce::SystemStats::getEnvironmentVariable ("PADMIRROR_UI_SHOTS_DELAY", "1500").getIntValue());
+    if (shots.isNotEmpty() && shotsDelay > 1500)
+        processor.getUploader().requestLibraryScan();     // zrzut z odczytaną biblioteką urządzenia (sync włączony)
     if (shots.isNotEmpty())
-        juce::Timer::callAfterDelay (1500, [safe = juce::Component::SafePointer<PadMirrorEditor> (this), shots]
+        juce::Timer::callAfterDelay (shotsDelay, [safe = juce::Component::SafePointer<PadMirrorEditor> (this), shots]
         {
             if (safe != nullptr && safe->panel != nullptr)
                 safe->panel->saveShots (juce::File (shots));

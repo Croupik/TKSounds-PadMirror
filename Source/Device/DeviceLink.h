@@ -131,6 +131,39 @@ namespace pm
         /** Odczyt listy sampli przy najbliższym przebiegu sync (np. po otwarciu zakładki DEVICE). */
         void requestSoundList() noexcept { soundListWanted.store (true); }
 
+        /** Biblioteka sampli urządzenia: wszystkie sloty z nazwą, rozmiarem i padami, które ich używają (P1..P9). */
+        struct LibraryEntry
+        {
+            int slot = 0;
+            juce::String name;
+            juce::int64 bytes = 0;
+            juce::Array<int> uses;      // projekt (1..9) * 100 + pad (0..47)
+        };
+        struct Library
+        {
+            int version = 0;            // rośnie przy każdej zmianie
+            bool namesKnown = false;    // wszystkie nazwy odczytane
+            int projectsScanned = 0;    // 9 = użycie znane we wszystkich projektach
+            std::array<int, 9> padsUsed { -1, -1, -1, -1, -1, -1, -1, -1, -1 };   // pady z samplem w P1..P9 (-1 = nieznane)
+            std::array<int, 9> patterns { -1, -1, -1, -1, -1, -1, -1, -1, -1 };   // patterny w P1..P9 (-1 = nieznane)
+            std::array<bool, 9> hasSong {};
+            std::vector<LibraryEntry> entries;   // wg slotu
+        };
+        Library getLibrary() const { const juce::ScopedLock sl (lock); return library; }
+        int getLibraryVersion() const { const juce::ScopedLock sl (lock); return library.version; }
+        /** Nazwy wszystkich sampli + przypisania padów we wszystkich projektach (ok. 4 s + 0,5 s na projekt). */
+        void requestLibraryScan() noexcept { libraryWanted.store (true); soundListWanted.store (true); wake.signal(); }
+        /** Przypisuje istniejący slot do pada w aktywnym projekcie (bez wgrywania; lustro pobierze go przy sync). */
+        void assignSlotToPad (int slot, int pad);
+        /** Odsłuch slotu na urządzeniu (wyjście urządzenia / USB audio). */
+        void playSlot (int slot);
+
+        /** Sprzątanie sampli (NIEODWRACALNE). Przed zmianami pady P1..P9 są czytane od nowa:
+            keepSlot > 0 = kopia: pady, które używają slotu, dostają keepSlot, potem slot jest usuwany;
+            keepSlot == 0 = usunięcie; slot, który jest używany na padzie, jest pomijany, chyba że evenIfUsed. */
+        struct CleanupItem { int slot = 0; int keepSlot = 0; bool evenIfUsed = false; };
+        void cleanupSamples (std::vector<CleanupItem> items);
+
         /** Model urządzenia -> bajt produktu SysEx (wątek wiadomości; działa od następnej ramki). */
         void setSysexProduct (uint8_t product);
 
@@ -146,6 +179,9 @@ namespace pm
         juce::Result refreshSounds();                                    // lista slotów -> soundIndex + soundStats
         int findSoundByName (const std::string& name, int preferredSlot); // 0 = brak (dociąga brakujące nazwy)
         bool fillSoundNames (int maxRequests);                           // false = błąd odczytu
+        juce::Result scanProjects();                                     // ok też, gdy przerwane (urządzenie zajęte)
+        void publishLibrary();
+        bool deviceBusy() const;
         void poll();
         bool ensureOpen (const juce::String& deviceName);
         void closeClient();
@@ -171,6 +207,7 @@ namespace pm
         std::vector<uint8_t> projectTar;
         int projectTarNumber = 0, projectTarVersion = 0;
         SoundStats soundStats;
+        Library library;
 
         // tylko wątek tła
         std::unique_ptr<class EpFileClientHolder> client;
@@ -186,6 +223,14 @@ namespace pm
         struct SoundEntry { uint32_t size = 0; bool named = false; std::string name; };
         std::map<int, SoundEntry> soundIndex;    // slot -> rozmiar i nazwa z metadanych (nazwy dociągane przy wgrywaniu)
         double nextSoundListMs = 0.0;
+        std::atomic<bool> libraryWanted { false };
+        std::array<std::array<int, numPads>, 9> projectSlots {};   // slot pada w każdym projekcie (-1 = nieznany)
+        std::array<bool, 9> projectKnown {};
+        std::array<int, 9> projectPatterns { -1, -1, -1, -1, -1, -1, -1, -1, -1 };   // z pliku projektu
+        std::array<bool, 9> projectSong {};
+        void notePatterns (int project, const std::vector<uint8_t>& tar);           // fid projektu
+        int scanNextProject = 9;                                     // 9 = nic do skanowania
+        bool libraryDirty = true;
         std::atomic<juce::uint32> lastDeviceActivityMs { 0 };
         std::atomic<bool> deviceTransportPlaying { false };
     };

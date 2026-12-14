@@ -1,6 +1,7 @@
 #include "DeviceLink.h"
 #include "EpFileClient.h"
 #include "EpAudio.h"
+#include "EpPatternIO.h"
 #include <set>
 #include <limits>
 
@@ -119,7 +120,10 @@ namespace pm
             status.syncText = enabled ? juce::String ("sync: start...") : juce::String();
             status.syncError = false;
             if (! enabled)
+            {
                 soundStats = {};
+                library = Library { library.version + 1 };
+            }
         }
         wake.signal();
     }
@@ -201,8 +205,25 @@ namespace pm
         return projectTarVersion;
     }
 
+    void DeviceLink::notePatterns (int project, const std::vector<uint8_t>& tar)
+    {
+        const int p = (project - 3000) / 1000;
+        if (p < 0 || p >= 9 || tar.empty())
+            return;
+        ep::ProjectView view;
+        if (! ep::parseProject (tar, p + 1, view))
+            view = {};                // brak patternów w pliku = pusty projekt
+        if (projectPatterns[(size_t) p] != (int) view.patterns.size() || projectSong[(size_t) p] != view.hasSong)
+        {
+            projectPatterns[(size_t) p] = (int) view.patterns.size();
+            projectSong[(size_t) p] = view.hasSong;
+            libraryDirty = true;
+        }
+    }
+
     void DeviceLink::storeProjectTar (int project, const std::vector<uint8_t>& tar)
     {
+        notePatterns (project, tar);
         const juce::ScopedLock sl (lock);
         const int number = (project - 3000) / 1000 + 1;
         if (tar != projectTar || number != projectTarNumber)
@@ -517,6 +538,7 @@ namespace pm
             }
 
             soundIndex[slot] = { (uint32_t) pcm.size(), true, sampleName };
+            libraryDirty = true;
             {
                 const juce::ScopedLock sl (lock);
                 soundStats.count = (int) soundIndex.size();
@@ -557,6 +579,202 @@ namespace pm
     }
 
     //==============================================================================================
+    // Biblioteka sampli urządzenia
+
+    bool DeviceLink::deviceBusy() const
+    {
+        const juce::ScopedLock sl (lock);
+        return ! jobs.empty() || syncRestart || ! syncEnabled || deviceTransportPlaying.load()
+               || juce::Time::getMillisecondCounter() - lastDeviceActivityMs.load (std::memory_order_relaxed) < deviceQuietMs;
+    }
+
+    juce::Result DeviceLink::scanProjects()
+    {
+        auto& ep = client->client;
+        while (scanNextProject < 9 && ! threadShouldExit())
+        {
+            if (deviceBusy())
+                return juce::Result::ok();    // dokończymy w następnym przebiegu
+            const int p = scanNextProject;
+            std::array<int, numPads> slots {};
+            for (int pad = 0; pad < numPads; ++pad)
+            {
+                auto r = ep.padSlot (ep::projectFid (p + 1), pad, slots[(size_t) pad]);
+                if (r.failed())
+                    return r;
+            }
+            projectSlots[(size_t) p] = slots;
+            projectKnown[(size_t) p] = true;
+            {
+                std::vector<uint8_t> tar;     // patterny i utwór (zajęty / pusty projekt)
+                if (auto r = ep.readFile (ep::projectFid (p + 1), tar); r.failed())
+                    return r;
+                notePatterns (ep::projectFid (p + 1), tar);
+            }
+            ++scanNextProject;
+            libraryDirty = true;
+            publishLibrary();
+        }
+        return juce::Result::ok();
+    }
+
+    void DeviceLink::publishLibrary()
+    {
+        if (! libraryDirty)
+            return;
+        libraryDirty = false;
+
+        Library lib;
+        lib.namesKnown = true;
+        std::map<int, size_t> position;
+        for (auto& [slot, e] : soundIndex)
+        {
+            LibraryEntry le;
+            le.slot = slot;
+            le.name = juce::String::fromUTF8 (e.name.c_str());
+            le.bytes = (juce::int64) e.size;
+            lib.namesKnown = lib.namesKnown && e.named;
+            position[slot] = lib.entries.size();
+            lib.entries.push_back (std::move (le));
+        }
+        for (int p = 0; p < 9; ++p)
+        {
+            if (! projectKnown[(size_t) p])
+                continue;
+            ++lib.projectsScanned;
+            int padsWithSample = 0;
+            for (int s : projectSlots[(size_t) p])
+                padsWithSample += s > 0 ? 1 : 0;
+            lib.padsUsed[(size_t) p] = padsWithSample;
+            lib.patterns[(size_t) p] = projectPatterns[(size_t) p];
+            lib.hasSong[(size_t) p] = projectSong[(size_t) p];
+            for (int pad = 0; pad < numPads; ++pad)
+                if (auto it = position.find (projectSlots[(size_t) p][(size_t) pad]); it != position.end())
+                    lib.entries[it->second].uses.add ((p + 1) * 100 + pad);
+        }
+
+        const juce::ScopedLock sl (lock);
+        lib.version = library.version + 1;
+        library = std::move (lib);
+    }
+
+    void DeviceLink::assignSlotToPad (int slot, int pad)
+    {
+        if (slot < minDeviceSlot || slot > maxDeviceSlot || ! isValidPad (pad))
+            return;
+        runTask ("assign", [this, slot, pad] (TaskContext& ctx)
+        {
+            auto r = ctx.client.assignPad (ctx.project, pad, slot);
+            if (r.failed())
+                return r;
+            const int p = (ctx.project - 3000) / 1000;
+            if (p >= 0 && p < 9)
+            {
+                projectSlots[(size_t) p][(size_t) pad] = slot;
+                libraryDirty = true;
+                publishLibrary();
+            }
+            nextPollMs = 0.0;    // lustro pobierze sampel przy najbliższym odczycie padów
+            ctx.doneText = "pad " + padName (pad) + juce::String::fromUTF8 (" <- slot ") + juce::String (slot) + " (no upload)";
+            return juce::Result::ok();
+        });
+    }
+
+    void DeviceLink::playSlot (int slot)
+    {
+        if (slot < minDeviceSlot || slot > maxDeviceSlot)
+            return;
+        runTask ("play", [slot] (TaskContext& ctx)
+        {
+            auto r = ctx.client.play (slot);
+            ctx.doneText = "slot " + juce::String (slot) + " played on the device";
+            return r;
+        });
+    }
+
+    void DeviceLink::cleanupSamples (std::vector<CleanupItem> items)
+    {
+        if (items.empty())
+            return;
+        runTask ("clean up", [this, items = std::move (items)] (TaskContext& ctx)
+        {
+            auto& ep = ctx.client;
+
+            // pady wszystkich projektów od nowa (od skanu mogły się zmienić)
+            for (int p = 0; p < 9; ++p)
+            {
+                ctx.progress ("clean up: reading pads P" + juce::String (p + 1));
+                std::array<int, numPads> slots {};
+                for (int pad = 0; pad < numPads; ++pad)
+                    if (auto r = ep.padSlot (ep::projectFid (p + 1), pad, slots[(size_t) pad]); r.failed())
+                        return r;
+                projectSlots[(size_t) p] = slots;
+                projectKnown[(size_t) p] = true;
+            }
+
+            int deleted = 0, moved = 0, skipped = 0, done = 0;
+            juce::int64 freed = 0;
+            for (auto& it : items)
+            {
+                ctx.progress ("clean up " + juce::String (++done) + " / " + juce::String ((int) items.size()));
+                const bool hasKeeper = it.keepSlot > 0 && it.keepSlot != it.slot && soundIndex.count (it.keepSlot) > 0;
+                bool used = false;
+                for (int p = 0; p < 9; ++p)
+                    for (int pad = 0; pad < numPads; ++pad)
+                        if (projectSlots[(size_t) p][(size_t) pad] == it.slot)
+                        {
+                            used = true;
+                            if (hasKeeper)
+                            {
+                                if (auto r = ep.assignPad (ep::projectFid (p + 1), pad, it.keepSlot); r.failed())
+                                    return r;
+                                projectSlots[(size_t) p][(size_t) pad] = it.keepSlot;
+                                if (ep::projectFid (p + 1) == ctx.project)
+                                    ctx.projectChanged = true;
+                                ++moved;
+                            }
+                        }
+
+                if (it.keepSlot > 0 && ! hasKeeper)
+                {
+                    ++skipped;          // kopia do zachowania zniknęła - nic nie usuwamy
+                    continue;
+                }
+                if (used && ! hasKeeper && ! it.evenIfUsed)
+                {
+                    ++skipped;
+                    continue;
+                }
+
+                if (auto r = ep.deleteSound (it.slot); r.failed())
+                    return r;
+                if (used && ! hasKeeper)
+                    for (auto& proj : projectSlots)
+                        for (auto& s : proj)
+                            if (s == it.slot)
+                                s = 0;
+                if (auto e = soundIndex.find (it.slot); e != soundIndex.end())
+                {
+                    freed += e->second.size;
+                    soundIndex.erase (e);
+                }
+                ++deleted;
+            }
+
+            libraryDirty = true;
+            publishLibrary();
+            refreshSounds();            // liczba sampli i wolne miejsce wg urządzenia
+            nextPollMs = 0.0;
+            ctx.projectChanged = ctx.projectChanged || deleted > 0;    // lustro czyta pady od nowa
+            ctx.doneText = "deleted " + juce::String (deleted) + " sample" + (deleted == 1 ? "" : "s")
+                           + " (" + juce::String ((double) freed / 1.0e6, 1) + " MB)"
+                           + (moved > 0 ? ", " + juce::String (moved) + " pad" + (moved == 1 ? "" : "s") + " moved to the kept copy" : juce::String())
+                           + (skipped > 0 ? ", " + juce::String (skipped) + " skipped (now used on a pad)" : juce::String());
+            return juce::Result::ok();
+        });
+    }
+
+    //==============================================================================================
     juce::Result DeviceLink::refreshSounds()
     {
         std::vector<ep::Node> sounds;
@@ -588,6 +806,7 @@ namespace pm
         }
 
         soundIndex = std::move (fresh);
+        libraryDirty = true;
         nextSoundListMs = juce::Time::getMillisecondCounterHiRes() + soundListIntervalMs;
 
         const juce::ScopedLock sl (lock);
@@ -610,6 +829,7 @@ namespace pm
                 return false;
             e.name = ep::jsonString (json, "name");
             e.named = true;
+            libraryDirty = true;
         }
         return true;
     }
@@ -652,6 +872,10 @@ namespace pm
         {
             lastProject = 0;
             soundIndex.clear();
+            projectKnown = {};
+            projectPatterns.fill (-1);
+            projectSong = {};
+            libraryDirty = true;
             for (auto& j : lastJson) j.clear();
             for (auto& f : lastFile) f.clear();
             lastSlot = mirrorSlots;
@@ -792,8 +1016,27 @@ namespace pm
             if (r.failed())
                 return failed ("sync: " + r.getErrorMessage());
         }
-        if (! fillSoundNames (24))   // nazwy sampli w tle, po kawałku (pierwsze wgranie nie czeka na wszystkie)
+        // przypisania padów aktywnego projektu znamy z odczytu wyżej
+        if (const int p = (project - 3000) / 1000; p >= 0 && p < 9 && (! projectKnown[(size_t) p] || projectSlots[(size_t) p] != lastSlot))
+        {
+            projectSlots[(size_t) p] = lastSlot;
+            projectKnown[(size_t) p] = true;
+            libraryDirty = true;
+        }
+
+        // biblioteka (zakładka DEVICE): na żądanie wszystkie nazwy i pady wszystkich projektów; inaczej nazwy w tle po kawałku
+        const bool libraryScan = libraryWanted.exchange (false);
+        if (libraryScan)
+        {
+            scanNextProject = 0;
+            setSyncStatus (juce::String::fromUTF8 ("sync: reading the sample library..."), false);
+        }
+        if (! fillSoundNames (libraryScan ? std::numeric_limits<int>::max() : 24))
             return failed (juce::String::fromUTF8 ("sync: cannot read sample names"));
+        r = scanProjects();
+        if (r.failed())
+            return failed ("sync: " + r.getErrorMessage());
+        publishLibrary();
 
         // tempo projektu: plik "settings" w pliku projektu. Plik zawsze czytany do końca - przerwany odczyt
         // zawiesza urządzenie przy następnym otwarciu (err 8200 do restartu, OS 2.6.1).

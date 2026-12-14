@@ -17,7 +17,7 @@ namespace pm::ui
     {
     public:
         enum class Page { patterns, device };
-        explicit DeviceTools (PadMirrorProcessor& processor, Page page);
+        DeviceTools (PadMirrorProcessor& processor, Page page, std::function<int()> selectedPad = nullptr);
         ~DeviceTools() override;
 
         void paint (juce::Graphics&) override;
@@ -47,6 +47,9 @@ namespace pm::ui
         void paintDevice (juce::Graphics&);
         juce::String songText() const;
         void updateBackupInfo();
+        void showRestoreMenu();
+        void confirmRestore (const juce::File& folder, int project);   // project 0 = wszystkie z kopii
+        std::unique_ptr<juce::AlertWindow> restoreWindow;
 
         PadMirrorProcessor& processor;
         Page page;
@@ -60,10 +63,12 @@ namespace pm::ui
 
         std::array<juce::TextButton, 9> projectButtons;
         std::unique_ptr<Rows> rows;
+        std::unique_ptr<class DeviceLibrary> sampleLibrary;   // zakładka device
         juce::Viewport viewport;
         juce::TextButton readButton { "read from device" },
                          backupProjects { "back up all projects" }, backupAll { "back up + samples" },
-                         openBackups { "open backup folder" }, syncTempo { "sync tempo" }, leadState { "daw leads" };
+                         openBackups { "open backup folder" }, syncTempo { "sync tempo" }, leadState { "daw leads" },
+                         restoreButton { "restore..." };
         std::unique_ptr<juce::FileChooser> chooser;
         juce::Rectangle<int> dropArea, songArea;
         bool dropHover = false;

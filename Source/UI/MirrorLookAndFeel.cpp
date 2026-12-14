@@ -397,6 +397,8 @@ namespace pm::ui
             const float mainPx = (float) p.getWithDefault ("fontPx", 16.0f);
             const float mainH = mainPx * 1.7f, hintH = 13.0f;
             const float top = (r.getHeight() - (mainH + hintH)) * 0.5f;
+            if ((bool) p.getWithDefault ("faint", false) && ! on)
+                c = theme.faint.withMultipliedAlpha (alpha);     // pusty projekt
             draw::text (g, b.getButtonText(), { 2.0f, top, r.getWidth() - 4.0f, mainH }, mainPx, 600, c, juce::Justification::centred);
             draw::text (g, hint, { 2.0f, top + mainH, r.getWidth() - 4.0f, hintH }, 10.0f, 400, c, juce::Justification::centred);
             return;

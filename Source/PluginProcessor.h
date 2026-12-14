@@ -94,6 +94,10 @@ public:
     /** Kopia zapasowa: pliki projektów P1..P9 (.tar) i opcjonalnie wszystkie sample (WAV) do folderu z datą. */
     void backupDevice (bool withSamples);
     static juce::File getBackupFolder();
+    /** Przywraca projekty z kopii (folder z Pxx.tar): pary {projekt w kopii, projekt docelowy} (1..9). Przed zapisem
+        bieżące pliki docelowe idą do folderu "... before restore". withSamples: brakujące sample (pusty slot, do którego
+        odwołuje się pad przywróconego projektu) wgrywane z kopii (sounds\NNN nazwa.wav) na ten sam slot. */
+    void restoreBackup (const juce::File& folder, std::vector<std::pair<int, int>> projects, bool withSamples);
     bool isSyncOn() const noexcept { return pSync->load() > 0.5f; }
     /** Przycisk "sync tempo": tempo DAW-a -> urządzenie (z odczytem kontrolnym, który pokazuje tempo urządzenia);
         bez tempa DAW-a (standalone) tylko odczyt tempa urządzenia. */

@@ -2,6 +2,7 @@
 #include "MirrorLookAndFeel.h"
 #include "PluginProcessor.h"
 #include "Parameters.h"
+#include "DeviceLibrary.h"
 #include <set>
 
 namespace pm::ui
@@ -111,9 +112,14 @@ namespace pm::ui
     };
 
     //==============================================================================================
-    DeviceTools::DeviceTools (PadMirrorProcessor& p, Page pg) : processor (p), page (pg)
+    DeviceTools::DeviceTools (PadMirrorProcessor& p, Page pg, std::function<int()> selectedPad) : processor (p), page (pg)
     {
         const bool dev = page == Page::device;
+        if (dev)
+        {
+            sampleLibrary = std::make_unique<DeviceLibrary> (processor, std::move (selectedPad));
+            addAndMakeVisible (*sampleLibrary);
+        }
 
         for (int i = 0; i < 9; ++i)
         {
@@ -150,7 +156,10 @@ namespace pm::ui
         syncTempo.setTooltip ("sends the daw tempo to the device and reads the device tempo back (reads and writes the whole project file, so only on click)");
         syncTempo.onClick = [this] { processor.syncTempoNow(); };
         leadState.setInterceptsMouseClicks (false, false);
-        for (auto* b : { &backupProjects, &backupAll, &openBackups, &syncTempo, &leadState })
+        restoreButton.setTooltip ("writes a project from a backup back to the device (the current project is saved first);\n"
+                                  "backups with samples can also put back missing samples");
+        restoreButton.onClick = [this] { showRestoreMenu(); };
+        for (auto* b : { &backupProjects, &backupAll, &openBackups, &syncTempo, &leadState, &restoreButton })
         {
             addChildComponent (*b);
             b->setVisible (dev);
@@ -200,6 +209,98 @@ namespace pm::ui
         return parts.joinIntoString (juce::String::fromUTF8 (" · "));
     }
 
+    void DeviceTools::showRestoreMenu()
+    {
+        auto folders = PadMirrorProcessor::getBackupFolder().findChildFiles (juce::File::findDirectories, false);
+        std::sort (folders.begin(), folders.end(), [] (const juce::File& a, const juce::File& b) { return a.getFileName() > b.getFileName(); });
+
+        juce::PopupMenu m;
+        m.addSectionHeader ("restore from a backup (newest first)");
+        std::vector<juce::File> used;
+        for (auto& f : folders)
+        {
+            juce::Array<int> numbers;
+            for (int n = 1; n <= 9; ++n)
+                if (f.getChildFile ("P" + juce::String (n).paddedLeft ('0', 2) + ".tar").existsAsFile())
+                    numbers.add (n);
+            if (numbers.isEmpty())
+                continue;
+            const int idx = (int) used.size();
+            used.push_back (f);
+            const bool samples = f.getChildFile ("sounds").isDirectory();
+            juce::PopupMenu sub;
+            sub.addItem (idx * 100 + 99, "all " + juce::String (numbers.size()) + " projects");
+            sub.addSeparator();
+            for (int n : numbers)
+                sub.addItem (idx * 100 + n, "P" + juce::String (n).paddedLeft ('0', 2) + "...");
+            m.addSubMenu (f.getFileName() + (samples ? "  + samples" : ""), sub);
+            if (used.size() >= 20)
+                break;
+        }
+        if (used.empty())
+            m.addItem (-1, "no backups yet (back up all projects first)", false);
+
+        auto safe = juce::Component::SafePointer<DeviceTools> (this);
+        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (restoreButton), [safe, used] (int id)
+        {
+            if (safe == nullptr || id <= 0 || id / 100 >= (int) used.size())
+                return;
+            safe->confirmRestore (used[(size_t) (id / 100)], id % 100 == 99 ? 0 : id % 100);
+        });
+    }
+
+    void DeviceTools::confirmRestore (const juce::File& folder, int project)
+    {
+        const bool samples = folder.getChildFile ("sounds").isDirectory();
+        juce::String text;
+        if (project == 0)
+            text = "overwrites every project on the device with the projects from backup " + folder.getFileName() + ".";
+        else
+            text = "writes P" + juce::String (project).paddedLeft ('0', 2) + " from backup " + folder.getFileName() + " into the project chosen below.";
+        text << "\nthe current projects are saved first (backup folder, \"before restore\"), so this can be undone with another restore."
+             << "\nexperimental: uses the same project write as midi -> pattern.";
+
+        restoreWindow = std::make_unique<juce::AlertWindow> ("restore from backup", text, juce::MessageBoxIconType::WarningIcon, this);
+        if (project > 0)
+        {
+            juce::StringArray targets;
+            for (int n = 1; n <= 9; ++n)
+                targets.add ("into P" + juce::String (n).paddedLeft ('0', 2) + (n == project ? " (same number)" : ""));
+            restoreWindow->addComboBox ("target", targets);
+            restoreWindow->getComboBoxComponent ("target")->setSelectedItemIndex (project - 1);
+        }
+        if (samples)
+        {
+            restoreWindow->addComboBox ("samples", { "also put back missing samples from the backup", "projects only" });
+            restoreWindow->getComboBoxComponent ("samples")->setSelectedItemIndex (0);
+        }
+        restoreWindow->addButton ("restore", 1, juce::KeyPress (juce::KeyPress::returnKey));
+        restoreWindow->addButton ("cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+
+        auto safe = juce::Component::SafePointer<DeviceTools> (this);
+        restoreWindow->enterModalState (true, juce::ModalCallbackFunction::create ([safe, folder, project, samples] (int result)
+        {
+            if (safe == nullptr)
+                return;
+            auto* w = safe->restoreWindow.get();
+            if (result == 1 && w != nullptr)
+            {
+                std::vector<std::pair<int, int>> list;
+                if (project == 0)
+                {
+                    for (int n = 1; n <= 9; ++n)
+                        if (folder.getChildFile ("P" + juce::String (n).paddedLeft ('0', 2) + ".tar").existsAsFile())
+                            list.push_back ({ n, n });
+                }
+                else
+                    list.push_back ({ project, w->getComboBoxComponent ("target")->getSelectedItemIndex() + 1 });
+                const bool withSamples = samples && w->getComboBoxComponent ("samples")->getSelectedItemIndex() == 0;
+                safe->processor.restoreBackup (folder, std::move (list), withSamples);
+            }
+            safe->restoreWindow.reset();
+        }), false);
+    }
+
     void DeviceTools::updateBackupInfo()
     {
         // ostatnia kopia: najnowszy folder z datą w folderze kopii
@@ -247,14 +348,25 @@ namespace pm::ui
         }
         projectNumber = number;
 
+        // zajęty / pusty projekt: pady z samplem i patterny (ze skanu biblioteki sampli)
+        const auto lib = processor.getUploader().getLibrary();
         for (int i = 0; i < 9; ++i)
         {
             auto& b = projectButtons[(size_t) i];
             b.setEnabled (sync);
             b.setToggleState (i + 1 == number, juce::dontSendNotification);
-            b.getProperties().set ("hint", i + 1 == number ? "active" : "open");
+            const int pads = lib.padsUsed[(size_t) i], pats = lib.patterns[(size_t) i];
+            const bool known = sync && pads >= 0 && pats >= 0;
+            const bool empty = known && pads == 0 && pats == 0 && ! lib.hasSong[(size_t) i];
+            juce::String hint = i + 1 == number ? "active" : ! known ? "open" : empty ? "empty" : "used";
+            b.getProperties().set ("hint", hint);
+            b.getProperties().set ("faint", empty && i + 1 != number);
+            b.setTooltip (! known ? "click: open on the device"
+                                  : "P" + juce::String (i + 1) + ": " + juce::String (pads) + " pads with a sample, " + juce::String (pats)
+                                    + (pats == 1 ? " pattern" : " patterns") + (lib.hasSong[(size_t) i] ? ", song" : "")
+                                    + (empty ? " - empty" : "") + "\nclick: open on the device");
         }
-        for (auto* b : { &backupProjects, &backupAll, &syncTempo, &readButton })
+        for (auto* b : { &backupProjects, &backupAll, &syncTempo, &readButton, &restoreButton })
             b->setEnabled (sync);
         leadState.setButtonText (processor.doesDeviceLeadClock() ? "ep leads" : "daw leads");
 
@@ -426,43 +538,10 @@ namespace pm::ui
         draw::card (g, { 0.0f, 155.0f, 784.0f, 130.0f }, c.panel);
         draw::text (g, "backup", { 16.0f, 171.0f, 200.0f, 27.0f }, 16.0f, 600, c.ink);
         const bool backupBusy = st.busy && st.text.containsIgnoreCase ("backup");
-        draw::text (g, backupBusy ? st.text : backupInfo, { 16.0f, 254.0f, 752.0f, 15.0f }, 12.0f, 400, c.inkSoft);
+        const bool restoreText = st.syncText.startsWith ("restore");
+        draw::text (g, backupBusy ? st.text : restoreText ? st.syncText : backupInfo, { 16.0f, 254.0f, 752.0f, 15.0f }, 12.0f, 400,
+                    restoreText && st.syncError ? c.orangeInk : c.inkSoft);
 
-        // pamięć sampli: wszystkie sloty urządzenia (lista plików przy włączonym sync), nie tylko wgrane z pluginu
-        draw::card (g, { 0.0f, 305.0f, 784.0f, 112.0f }, c.panel);
-        draw::text (g, "sample memory", { 16.0f, 321.0f, 300.0f, 27.0f }, 16.0f, 600, c.ink);
-        const auto mem = processor.getUploader().getSoundStats();
-        // pojemność i zajętość wg urządzenia (EP-133: 64 MB albo 128 MB); bez niej suma plików i 64 MB
-        const double capacityBytes = mem.capacity > 0 ? (double) mem.capacity : 64.0e6;
-        const double usedBytes = mem.capacity > 0 ? (double) juce::jmax ((juce::int64) 0, mem.capacity - mem.freeBytes) : (double) mem.bytes;
-        const juce::Rectangle<float> bar (16.0f, 360.0f, 752.0f, 14.0f);
-        draw::card (g, bar, c.groove, 7.0f);
-        if (mem.known && usedBytes > 0.0)
-        {
-            g.saveState();
-            juce::Path clip;
-            clip.addRoundedRectangle (bar, 7.0f);
-            g.reduceClipRegion (clip);
-            g.setColour (c.orange);
-            g.fillRect (bar.withWidth (juce::jmax (4.0f, bar.getWidth() * (float) juce::jmin (1.0, usedBytes / capacityBytes))));
-            g.restoreState();
-        }
-        const int range = pm::lastUploadSlot - pm::firstUploadSlot + 1;
-        juce::String left, right;
-        if (mem.known)
-        {
-            left = juce::String (usedBytes / 1.0e6, 1) + " MB of " + juce::String (juce::roundToInt (capacityBytes / 1.0e6)) + " MB used" + juce::String::fromUTF8 (" · ")
-                   + juce::String (mem.count) + (mem.count == 1 ? " sample" : " samples");
-            right = "plugin uploads: slots " + juce::String (pm::firstUploadSlot) + "-" + juce::String (pm::lastUploadSlot)
-                    + " (" + juce::String (mem.uploadSlotsUsed) + " of " + juce::String (range) + " used)";
-        }
-        else
-        {
-            left = sync ? juce::String ("reading the device...") : juce::String ("turn on sync (settings) to read the device");
-            right = "plugin uploads: slots " + juce::String (pm::firstUploadSlot) + "-" + juce::String (pm::lastUploadSlot);
-        }
-        draw::text (g, left, { 16.0f, 386.0f, 400.0f, 15.0f }, 12.0f, 400, c.inkSoft);
-        draw::text (g, right, { 400.0f, 386.0f, 368.0f, 15.0f }, 12.0f, 400, c.inkSoft, juce::Justification::centredRight);
 
         // urządzenie
         const juce::Rectangle<float> card (804.0f, 0.0f, 264.0f, 656.0f);
@@ -521,9 +600,11 @@ namespace pm::ui
                 projectButtons[(size_t) i].setBounds (juce::roundToInt (16.0f + (float) i * 84.4f), 55, 76, 64);
             backupProjects.setBounds (16, 210, 168, 32);
             backupAll.setBounds (194, 210, 150, 32);
+            restoreButton.setBounds (354, 210, 120, 32);
             openBackups.setBounds (612, 210, 156, 32);
             syncTempo.setBounds (820, 262, 97, 32);
             leadState.setBounds (925, 262, 127, 32);
+            sampleLibrary->setBounds (0, 305, 784, 351);
         }
         refresh();
     }
