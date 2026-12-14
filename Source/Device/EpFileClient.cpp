@@ -227,6 +227,14 @@ namespace pm::ep
         return juce::Result::ok();
     }
 
+    juce::Result EpFileClient::deleteSound (int slot)
+    {
+        if (slot < minDeviceSlot || slot > maxDeviceSlot)
+            return juce::Result::fail ("slot out of range");
+        std::vector<uint8_t> p;
+        return request ({ 0x06, (uint8_t) (slot >> 8), (uint8_t) (slot & 0xFF) }, p);   // jak "delete" w Sample Tool (sprawdzone na OS 2.6)
+    }
+
     juce::Result EpFileClient::play (int fid)
     {
         std::vector<uint8_t> p;

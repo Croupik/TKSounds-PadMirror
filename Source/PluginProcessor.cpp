@@ -7,6 +7,7 @@
 #include "Device/EpFileClient.h"
 #include "Device/EpPatternIO.h"
 #include "Device/EpAudio.h"
+#include <set>
 
 namespace
 {
@@ -1060,6 +1061,128 @@ void PadMirrorProcessor::backupDevice (bool withSamples)
         ctx.doneText = "backup: " + juce::String (saved) + " projects" + (withSamples ? ", " + juce::String (samples) + " samples" : juce::String())
                        + " -> " + folder.getFileName();
         juce::MessageManager::callAsync ([folder] { folder.revealToUser(); });
+        return juce::Result::ok();
+    });
+}
+
+void PadMirrorProcessor::restoreBackup (const juce::File& folder, std::vector<std::pair<int, int>> projects, bool withSamples)
+{
+    if (projects.empty())
+        return;
+    const auto safety = getBackupFolder().getChildFile (juce::Time::getCurrentTime().formatted ("%Y-%m-%d %H-%M-%S") + " before restore");
+    uploader.runTask ("restore", [this, folder, projects, withSamples, safety] (pm::DeviceLink::TaskContext& ctx)
+    {
+        auto& ep = ctx.client;
+
+        // 1) pliki z kopii (wszystkie muszą dać się odczytać, zanim cokolwiek zmienimy)
+        std::vector<std::vector<uint8_t>> tars;
+        for (auto [src, dst] : projects)
+        {
+            juce::MemoryBlock mb;
+            const auto f = folder.getChildFile ("P" + juce::String (src).paddedLeft ('0', 2) + ".tar");
+            if (dst < 1 || dst > 9 || ! f.loadFileAsData (mb) || mb.getSize() < 512)
+                return juce::Result::fail ("cannot read " + f.getFileName());
+            tars.emplace_back ((const uint8_t*) mb.getData(), (const uint8_t*) mb.getData() + mb.getSize());
+        }
+
+        // 2) bezpiecznik: obecne projekty docelowe
+        if (! safety.createDirectory())
+            return juce::Result::fail ("cannot create " + safety.getFullPathName());
+        for (auto [src, dst] : projects)
+        {
+            ctx.progress ("restore: saving current P" + juce::String (dst) + "...");
+            std::vector<uint8_t> current;
+            if (auto r = ep.readFile (pm::ep::projectFid (dst), current); r.failed())
+                return r;
+            safety.getChildFile ("P" + juce::String (dst).paddedLeft ('0', 2) + ".tar").replaceWithData (current.data(), current.size());
+        }
+
+        // 3) zapis projektów i odczyt kontrolny
+        int restored = 0;
+        for (size_t i = 0; i < projects.size(); ++i)
+        {
+            const int dst = projects[i].second;
+            ctx.progress ("restore: writing P" + juce::String (dst) + "...");
+            if (auto r = ep.writeProject (pm::ep::projectFid (dst), tars[i]); r.failed())
+                return juce::Result::fail ("P" + juce::String (dst) + ": " + r.getErrorMessage());
+            std::vector<uint8_t> back;
+            if (auto r = ep.readFile (pm::ep::projectFid (dst), back); r.failed())
+                return r;
+            if (back.size() < 512)
+                return juce::Result::fail ("P" + juce::String (dst) + ": device did not keep the project");
+            if (pm::ep::projectFid (dst) == ctx.project)
+                ctx.projectChanged = true;
+            ++restored;
+        }
+
+        // 4) brakujące sample: pady przywróconych projektów -> puste sloty -> wav z kopii na ten sam slot
+        int uploaded = 0, otherSample = 0, missing = 0;
+        if (withSamples)
+        {
+            std::vector<pm::ep::Node> sounds;
+            if (auto r = ep.listSounds (sounds); r.failed())
+                return r;
+            std::set<int> present;
+            for (auto& n : sounds)
+                present.insert (n.fid);
+
+            std::set<int> wanted;
+            for (auto [src, dst] : projects)
+                for (int pad = 0; pad < pm::numPads; ++pad)
+                {
+                    int slot = 0;
+                    if (auto r = ep.padSlot (pm::ep::projectFid (dst), pad, slot); r.failed())
+                        return r;
+                    if (slot > 0)
+                        wanted.insert (slot);
+                }
+
+            const auto dir = folder.getChildFile ("sounds");
+            for (int slot : wanted)
+            {
+                const auto files = dir.findChildFiles (juce::File::findFiles, false, juce::String (slot).paddedLeft ('0', 3) + " *.wav");
+                if (present.count (slot) > 0)
+                {
+                    // slot zajęty: inny sampel niż w kopii?
+                    if (! files.isEmpty())
+                    {
+                        std::string meta;
+                        const auto backupMeta = files[0].getSiblingFile (files[0].getFileNameWithoutExtension() + ".json").loadFileAsString();
+                        if (ep.getMetadata (slot, "name", meta).wasOk()
+                            && juce::String (pm::ep::jsonString (meta, "name")).trim().compareIgnoreCase (
+                                   juce::String (pm::ep::jsonString (backupMeta.toStdString(), "name")).trim()) != 0)
+                            ++otherSample;
+                    }
+                    continue;
+                }
+                if (files.isEmpty())
+                {
+                    ++missing;
+                    continue;
+                }
+                ctx.progress ("restore: sample " + juce::String (slot) + "...");
+                juce::String error;
+                const auto pcm = pm::ep::makeDevicePcm (files[0], error);
+                if (pcm.empty())
+                    return juce::Result::fail (error);
+                const auto json = files[0].getSiblingFile (files[0].getFileNameWithoutExtension() + ".json").loadFileAsString();
+                auto name = juce::String (pm::ep::jsonString (json.toStdString(), "name"));
+                if (name.isEmpty())
+                    name = files[0].getFileNameWithoutExtension().fromFirstOccurrenceOf (" ", false, false);
+                if (auto r = ep.writeSound (slot, pcm, name.toStdString(), nullptr); r.failed())
+                    return juce::Result::fail ("sample " + juce::String (slot) + ": " + r.getErrorMessage());
+                ++uploaded;
+            }
+            if (uploaded > 0 || otherSample > 0)
+                ctx.projectChanged = true;
+        }
+
+        ctx.doneText = "restored " + juce::String (restored) + (restored == 1 ? " project" : " projects")
+                       + (withSamples ? ", " + juce::String (uploaded) + " samples uploaded" : juce::String())
+                       + (otherSample > 0 ? ", " + juce::String (otherSample) + " slots hold another sample" : juce::String())
+                       + (missing > 0 ? ", " + juce::String (missing) + " samples not in the backup" : juce::String())
+                       + " (previous: " + safety.getFileName() + ")";
+        uploader.requestLibraryScan();     // biblioteka i stan projektów od nowa
         return juce::Result::ok();
     });
 }

@@ -54,6 +54,9 @@ namespace pm::ep
         /** Ramki urządzenia niebędące odpowiedzią na żądanie (zdarzenia systemu plików) - wątek MIDI. */
         std::function<void (const uint8_t* data, size_t size)> onUnsolicited;
 
+        /** Usuwa sampel ze slotu (NIEODWRACALNE; pady, które go używały, urządzenie samo czyści). */
+        juce::Result deleteSound (int slot);
+
         /** Przypisuje slot do pada (0..47) w projekcie o danym fid. */
         juce::Result assignPad (int projectFileId, int pad, int slot);
 

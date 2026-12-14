@@ -139,6 +139,55 @@ namespace
             return 0;
         }
 
+        if (mode == "ep-range" || mode == "ep-delete-range")
+        {
+            // ep-range <od> <do>: sample w zakresie slotów + pady P1-P9, które ich używają (tylko odczyt)
+            // ep-delete-range <od> <do> --yes: usuwa te sample z urządzenia (NIEODWRACALNE)
+            const int from = arg (2).getIntValue(), to = arg (3).getIntValue();
+            if (from < 1 || to > 999 || from > to) { log ("zakres?"); return 1; }
+            std::vector<pm::ep::Node> sounds;
+            if (! check (ep.listSounds (sounds), "lista sampli"))
+                return 1;
+            std::map<int, juce::StringArray> uses;
+            for (int p = 1; p <= 9; ++p)
+                for (int pad = 0; pad < pm::numPads; ++pad)
+                {
+                    int s = 0;
+                    if (! ep.padSlot (pm::ep::projectFid (p), pad, s).wasOk())
+                        return 1;
+                    if (s >= from && s <= to)
+                        uses[s].add ("P" + juce::String (p) + " " + juce::String::charToString ((juce::juce_wchar) pm::groupLetter (pm::groupOfPad (pad))) + "." + pm::padLabel (pm::indexInGroup (pad)));
+                }
+            int count = 0, used = 0, padsUsing = 0;
+            juce::int64 bytes = 0;
+            std::vector<int> slots;
+            for (auto& n : sounds)
+                if (n.fid >= from && n.fid <= to)
+                {
+                    std::string json;
+                    ep.getMetadata (n.fid, "name", json);
+                    ++count; bytes += n.size; slots.push_back (n.fid);
+                    if (uses.count (n.fid)) { ++used; padsUsing += uses[n.fid].size(); }
+                    log ("  " + juce::String (n.fid) + "  " + juce::String (pm::ep::jsonString (json, "name")) + "  " + uses[n.fid].joinIntoString (", "));
+                }
+            log ("  RAZEM: " + juce::String (count) + " sampli, " + juce::String ((double) bytes / 1.0e6, 1) + " MB, przypisanych: " + juce::String (used) + " (padów: " + juce::String (padsUsing) + ")");
+            if (mode == "ep-delete-range")
+            {
+                if (arg (4) != "--yes") { log ("dodaj --yes"); return 1; }
+                int deleted = 0;
+                for (int s : slots)
+                {
+                    std::vector<uint8_t> p;
+                    if (! check (ep.request ({ 0x06, (uint8_t) (s >> 8), (uint8_t) (s & 0xFF) }, p), "usunięcie slotu " + juce::String (s)))
+                        break;
+                    ++deleted;
+                }
+                log ("  usunięto: " + juce::String (deleted) + " / " + juce::String ((int) slots.size()));
+                return deleted == (int) slots.size() ? 0 : 1;
+            }
+            return 0;
+        }
+
         if (mode == "ep-names")
         {
             // ep-names [nazwa]: nazwy wszystkich sampli (pomiar czasu) + sloty o tej samej nazwie (tylko odczyt)
